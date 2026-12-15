@@ -27,6 +27,7 @@ history_lock = threading.Lock()
 SERVER_SETTING_FIELDS = [
     ('hostname','Server name','text','Identity',None,None),
     ('description','Description','text','Identity',None,None),
+    ('motdInterval','MOTD interval (seconds)','int','Identity',1,3600),
     ('maxPlayers','Maximum players','int','Access',1,100),
     ('enableWhitelist','Whitelist enabled','bool','Access',None,None),
     ('verifySignatures','Verify signatures','bool','Access',None,None),
@@ -516,7 +517,50 @@ def _settings_payload():
     values=_read_server_settings()
     fields=[{'key':key,'label':label,'type':kind,'group':group,'min':minimum,'max':maximum}
             for key,label,kind,group,minimum,maximum in SERVER_SETTING_FIELDS]
-    return {'map':current_map(),'fields':fields,'settings':values}
+    return {'map':current_map(),'fields':fields,'settings':values,'motd_lines':_read_motd()}
+
+def _motd_array_span(text):
+    match=re.search(r'(?im)^\s*motd\s*\[\s*\]\s*=\s*\{',text)
+    if not match: return None
+    opening=text.find('{',match.start(),match.end()); quoted=False; escaped=False; closing=None
+    for index in range(opening,len(text)):
+        char=text[index]
+        if escaped: escaped=False; continue
+        if char=='\\' and quoted: escaped=True; continue
+        if char=='"': quoted=not quoted
+        elif not quoted and char=='}': closing=index; break
+    if closing is None: raise ValueError('Could not safely parse motd[] in serverDZ.cfg')
+    return match.start(),opening,closing
+
+def _parse_motd(text):
+    span=_motd_array_span(text)
+    if not span: return []
+    _,opening,closing=span; content=text[opening+1:closing]; values=[]; index=0
+    while index<len(content):
+        if content[index].isspace() or content[index]==',': index+=1; continue
+        if content[index]!='"': raise ValueError('Could not safely parse motd[] string in serverDZ.cfg')
+        index+=1; chars=[]
+        while index<len(content):
+            char=content[index]; index+=1
+            if char=='"': break
+            if char=='\\' and index<len(content) and content[index] in ('\\','"'):
+                char=content[index]; index+=1
+            chars.append(char)
+        else: raise ValueError('Could not safely parse motd[] string in serverDZ.cfg')
+        values.append(''.join(chars))
+    return values
+
+def _read_motd():
+    return _parse_motd((SERVER/'serverDZ.cfg').read_text(errors='replace'))
+
+def _normalize_motd(value):
+    if not isinstance(value,list) or len(value)>64: raise ValueError('MOTD must be a list of at most 64 lines')
+    clean=[]
+    for line in value:
+        if not isinstance(line,str) or len(line)>255 or any(char in line for char in '\r\n\x00'):
+            raise ValueError('Each MOTD line must be text of at most 255 characters')
+        clean.append(line)
+    return clean
 
 def _normalize_setting(key,value):
     definition=next((f for f in SERVER_SETTING_FIELDS if f[0]==key),None)
@@ -542,9 +586,10 @@ def _normalize_setting(key,value):
 
 def _write_server_settings(values):
     if not isinstance(values,dict): raise ValueError('settings must be an object')
-    if set(values)-SERVER_SETTING_KEYS: raise ValueError('Request includes a protected or unsupported serverDZ.cfg field')
-    clean={key:_normalize_setting(key,value) for key,value in values.items()}
-    if not clean: return False
+    if set(values)-SERVER_SETTING_KEYS-{'motd_lines'}: raise ValueError('Request includes a protected or unsupported serverDZ.cfg field')
+    motd_lines=_normalize_motd(values['motd_lines']) if 'motd_lines' in values else None
+    clean={key:_normalize_setting(key,value) for key,value in values.items() if key!='motd_lines'}
+    if not clean and motd_lines is None: return False
     path=SERVER/'serverDZ.cfg'; original=path.read_text(errors='replace'); lines=original.splitlines(keepends=True)
     seen=set(); updated=[]
     for line in lines:
@@ -566,6 +611,13 @@ def _write_server_settings(values):
         if kind in ('text','time'): value='"'+value.replace('\\','\\\\').replace('"','\\"')+'"'
         updated.append(f'\n{key} = {value};\n')
     new=''.join(updated)
+    if motd_lines is not None:
+        span=_motd_array_span(new)
+        encoded='{'+', '.join('"'+line.replace('\\','\\\\').replace('"','\\"')+'"' for line in motd_lines)+'}'
+        if span:
+            _,opening,closing=span; new=new[:opening]+encoded+new[closing+1:]
+        else:
+            new=new.rstrip()+f'\nmotd[] = {encoded};\n'
     if new==original: return False
     _atomic_server_file(path,new)
     return True

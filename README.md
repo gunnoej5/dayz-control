@@ -30,7 +30,7 @@ The map picker lists mission folders and marks a map installed if its terrain is
 
 The Economy editor reads only the configured map's `db/types.xml`, with classname search, category filtering, paged rows, multi-select, and percentage adjustment for `nominal`, `min`, `lifetime`, or `restock`. It edits existing entries only, validates nonnegative integer values and `min <= nominal`, preserves comments/formatting, and creates `types.xml.bak` before its first write. It does not import new mod entries or edit other economy files.
 
-The server settings editor is a curated allowlist of common `serverDZ.cfg` options (identity, access, gameplay, world time, queue, and telemetry). It does not return or modify `password`, `passwordAdmin`, or unknown settings; existing lines and values outside the form are retained. The panel itself remains LAN-only and has no app-level authentication.
+The server settings editor is a curated allowlist of common `serverDZ.cfg` options (identity, access, gameplay, world time, queue, and telemetry). It edits the in-game chat MOTD as one message per line and its interval (`motd[]` and `motdInterval`). It does not return or modify `password`, `passwordAdmin`, or unknown settings; existing lines and values outside the form are retained. The page uses `static/favicon.svg` as its browser-tab icon. The panel itself remains LAN-only and has no app-level authentication.
 
 ## Loadout model
 
