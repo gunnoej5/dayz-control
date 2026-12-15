@@ -6,12 +6,12 @@
 <style>
 :root{color-scheme:dark;--bg:#101713;--panel:#18231d;--line:#31453a;--ink:#e7eee8;--muted:#9eafa3;--accent:#b5d79b;--warn:#edbd73;--panel2:#202e25;--glow:#b5d79b22}
 *{box-sizing:border-box}
-/* Banner hook: static/banner.jpg is optional; the dark gradient keeps page content readable over it everywhere, not just the header. Fixed attachment so it stays put while the page scrolls. */
-body{margin:0;background-color:var(--bg);background-image:radial-gradient(ellipse at 50% -30%,#25392b66 0,#10171399 62%),linear-gradient(180deg,#101713d8,#101713f2 55%,var(--bg) 100%),url('banner.jpg');background-size:auto,auto,cover;background-position:center,center,center 25%;background-attachment:fixed,fixed,fixed;background-repeat:no-repeat;color:var(--ink);font:15px system-ui,sans-serif;min-height:100vh}
+/* Keep the supplied landscape visible behind the full page; translucent veils preserve legibility without burying it. */
+body{margin:0;background-color:var(--bg);background-image:radial-gradient(ellipse at 50% -30%,#25392b44 0,#10171355 72%),linear-gradient(180deg,#10171355 0%,#10171377 58%,#101713c4 100%),url('/banner.png');background-size:auto,auto,cover;background-position:center,center,center 25%;background-attachment:fixed,fixed,fixed;background-repeat:no-repeat;color:var(--ink);font:15px system-ui,sans-serif;min-height:100vh}
 header,main,.status-bar-inner{max-width:1100px;margin:auto;padding:22px}
-header{display:flex;align-items:center;gap:20px;border-bottom:1px solid var(--line);position:relative;overflow:hidden}
-.logo-watermark{position:absolute;right:-10px;top:50%;transform:translateY(-50%);height:92px;opacity:.16;pointer-events:none;filter:drop-shadow(0 0 10px #000a)}
-h1{font-size:22px;margin:0 auto 0 0;letter-spacing:.02em}nav{display:flex;gap:8px}
+header{display:flex;align-items:center;justify-content:flex-end;gap:20px;border-bottom:1px solid var(--line);position:relative;min-height:104px}
+.logo-watermark{position:absolute;left:22px;right:auto;top:50%;transform:translateY(-50%);height:66px;width:180px;object-fit:contain;opacity:.94;pointer-events:none;filter:drop-shadow(0 2px 5px #000a)}
+h1{position:absolute;left:50%;transform:translateX(-50%);font-size:24px;margin:0;letter-spacing:.02em;text-align:center;white-space:nowrap;text-shadow:0 2px 8px #000}nav{display:flex;gap:8px;position:relative;z-index:1}
 button,select,input{font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:9px}
 button{cursor:pointer;transition:border-color .15s,background .15s,transform .15s}button:hover,.active{border-color:var(--accent);color:var(--accent)}button:hover{background:#293a2e}
 section{display:none}section.active{display:block}.card{background:linear-gradient(145deg,#1a261f,#17221b);border:1px solid var(--line);border-radius:12px;padding:18px;margin:18px 0;box-shadow:0 8px 28px #0002}
@@ -27,15 +27,15 @@ section{display:none}section.active{display:block}.card{background:linear-gradie
 .danger{color:#f0a89a}.player-head{display:flex;justify-content:space-between;align-items:center;gap:10px}.empty{color:var(--muted);font-size:13px;padding:8px}
 #mods .row{padding:8px 0;border-bottom:1px solid #26372c}
 .status-bar{border-bottom:1px solid var(--line);background:#0e1511cc;backdrop-filter:blur(2px)}
-.status-bar-inner{display:flex!important;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--muted);padding:10px 22px!important}
+.status-bar-inner{display:flex!important;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--muted);padding:10px 22px!important}
 .dot{width:10px;height:10px;border-radius:50%;flex:0 0 auto;background:#777;box-shadow:0 0 6px #7777}
 .dot.on{background:#8fd17a;box-shadow:0 0 8px #8fd17a99}.dot.off{background:#e07a6b;box-shadow:0 0 8px #e07a6b99}
 .status-bar b{color:var(--ink)}.mod-chip{background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:12px}
-@media(max-width:620px){header,main{padding:15px}header{align-items:flex-start;flex-direction:column;gap:12px}nav{width:100%}nav button{flex:1}.categories{grid-template-columns:1fr}.item-name{min-width:100%}.nested{margin-left:8px;padding-left:8px}}
+@media(max-width:720px){header,main{padding:15px}header{min-height:148px;align-items:flex-end;justify-content:center;padding-top:74px;gap:12px}.logo-watermark{left:50%;top:10px;transform:translateX(-50%);height:56px;width:150px}h1{top:74px;font-size:20px}nav{width:100%;justify-content:center}nav button{flex:1;max-width:180px}.categories{grid-template-columns:1fr}.item-name{min-width:100%}.nested{margin-left:8px;padding-left:8px}}
 </style>
 </head>
 <body>
-<header><h1>DayZ Control</h1><nav><button class="tab active" data-tab="loadouts">Loadouts</button><button class="tab" data-tab="server">Mods &amp; Map</button></nav><img class="logo-watermark" src="dayz-logo.png" alt="" onerror="this.remove()"></header>
+<header><img class="logo-watermark" src="/dayz-logo-white.png" alt="DayZ logo"><h1>DayZ Control</h1><nav><button class="tab active" data-tab="loadouts">Loadouts</button><button class="tab" data-tab="server">Mods &amp; Map</button></nav></header>
 <div class="status-bar" id="statusBar"><div class="status-bar-inner"><span class="dot" id="statusDot"></span><b id="statusText">Checking…</b><span id="statusMods"></span></div></div>
 <main>
 <section id="loadouts" class="active">
