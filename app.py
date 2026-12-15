@@ -82,7 +82,21 @@ def make_generated(cfg):
             lines.append(f'{indent}    {{')
             for child in it['contains']:
                 serial+=1
-                lines.append(f'{indent}        for (int dc_{serial} = 0; dc_{serial} < {child["count"]}; dc_{serial}++) {parent}.GetInventory().CreateInInventory({script_str(child["classname"])});')
+                # Bug: a nested item was always placed via CreateInInventory,
+                # which targets generic cargo space. A weapon parent (e.g. a
+                # magazine "inside" a rifle) has no cargo - it has attachment
+                # slots - so the magazine never visually loaded into the gun.
+                # Try CreateAttachment first (correct for magazines/optics/
+                # suppressors on a weapon parent); it returns null for a
+                # parent with no matching attachment slot, so this still
+                # falls through to CreateInInventory for genuine cargo
+                # containers (backpack/vest/coat pocket), unchanged from
+                # before for that case.
+                lines.append(f'{indent}        for (int dc_{serial} = 0; dc_{serial} < {child["count"]}; dc_{serial}++)')
+                lines.append(f'{indent}        {{')
+                lines.append(f'{indent}            EntityAI dc_child_{serial} = {parent}.GetInventory().CreateAttachment({script_str(child["classname"])});')
+                lines.append(f'{indent}            if (!dc_child_{serial}) dc_child_{serial} = {parent}.GetInventory().CreateInInventory({script_str(child["classname"])});')
+                lines.append(f'{indent}        }}')
             lines.append(f'{indent}    }}')
             lines.append(f'{indent}}}')
     for group, sid in [('default',None)]+[('players',k) for k in sorted(cfg.get('players',{}))]:
@@ -109,12 +123,24 @@ def apply_loadout(cfg):
         src=src[:pos]+'\n'+generated+'\n'+src[pos:]
         marker='\n\t}\n};\n\nMission CreateCustomMission'
         if marker not in src: raise ValueError('Could not locate end of StartingEquipSetup')
-        # Bug: GetId() returns DayZ's internal hashed GUID (the "id=" field in
-        # admin logs), not the raw Steam64 - so a per-player loadout's
-        # "steamId == '<digits>'" comparison could never match any real
-        # connecting player. GetPlainId() returns the actual SteamID64
+        # Bug history: GetId() returns DayZ's internal hashed GUID (the "id="
+        # field in admin logs), not the raw Steam64 - so a per-player
+        # loadout's "steamId == '<digits>'" comparison could never match any
+        # real connecting player. GetPlainId() returns the actual SteamID64
         # (matches the "steamID=" field in the same admin log lines).
-        src=src.replace(marker,'\n\t\tDayZControlEquip(player, player.GetIdentity().GetPlainId());'+marker,1)
+        #
+        # Bug history: the call was originally inserted at the very END of
+        # StartingEquipSetup, i.e. AFTER the vanilla code already randomly
+        # assigns a shirt/pants/shoes. A custom clothing item targeting an
+        # already-occupied slot (e.g. pants) can't equip there and falls back
+        # into the nearest cargo space - typically the vanilla item's own
+        # pockets ("the pants were inside the pants"). Call it right after
+        # player.RemoveAllItems() instead, while every slot is still empty,
+        # so custom items claim their slot first; any vanilla item that would
+        # have used the same slot is what falls back to cargo instead.
+        call_marker='\n\t\tplayer.RemoveAllItems();'
+        if call_marker not in src: raise ValueError('Could not locate player.RemoveAllItems() in StartingEquipSetup')
+        src=src.replace(call_marker,call_marker+'\n\t\tDayZControlEquip(player, player.GetIdentity().GetPlainId());',1)
     if not mission.with_suffix('.c.bak').exists(): shutil.copy2(mission,mission.with_suffix('.c.bak'))
     mission.write_text(src)
     subprocess.run(['systemctl','--user','restart','dayz-server.service'],check=True)
