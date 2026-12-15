@@ -24,7 +24,13 @@ systemctl --user daemon-reload
 systemctl --user enable --now dayz-control.service
 ```
 
-The UI changes restart `dayz-server.service`. The map picker lists mission folders and marks a map installed if its terrain is found either in the shared `addons/` folder (older maps: Chernarus, Livonia) **or** in its own top-level `<suffix>/addons/` folder (newer DLC maps: Sakhal, Nasdara, shipped exactly like a Workshop mod, just without an `@` prefix). When such a map is selected, its terrain folder is automatically added to `-mod=` on apply — this is required infrastructure, not an optional admin choice, and is not exposed as a toggle. Separately, existing `@`-prefixed directories/symlinks can be selected as unused/client `-mod`/server-only `-serverMod`; no Workshop install/download capability is present.
+The Loadouts tab's existing Apply action restarts `dayz-server.service`. The Server Configuration tab provides **Apply for next restart** (save without interrupting the server) and **Apply and restart**. A pending restart is surfaced in the status bar for changes to `serverDZ.cfg`, `types.xml`, `init.c`, or the server unit.
+
+The map picker lists mission folders and marks a map installed if its terrain is found either in the shared `addons/` folder (older maps: Chernarus, Livonia) **or** in its own top-level `<suffix>/addons/` folder (newer DLC maps: Sakhal, Nasdara, shipped exactly like a Workshop mod, just without an `@` prefix). When such a map is selected, its terrain folder is automatically added to `-mod=` on apply — this is required infrastructure, not an optional admin choice, and is not exposed as a toggle. Separately, existing `@`-prefixed directories/symlinks can be selected as unused/client `-mod`/server-only `-serverMod`; no Workshop install/download capability is present.
+
+The Economy editor reads only the configured map's `db/types.xml`, with classname search, category filtering, paged rows, multi-select, and percentage adjustment for `nominal`, `min`, `lifetime`, or `restock`. It edits existing entries only, validates nonnegative integer values and `min <= nominal`, preserves comments/formatting, and creates `types.xml.bak` before its first write. It does not import new mod entries or edit other economy files.
+
+The server settings editor is a curated allowlist of common `serverDZ.cfg` options (identity, access, gameplay, world time, queue, and telemetry). It does not return or modify `password`, `passwordAdmin`, or unknown settings; existing lines and values outside the form are retained. The panel itself remains LAN-only and has no app-level authentication.
 
 ## Loadout model
 

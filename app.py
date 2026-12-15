@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Small LAN-only DayZ control panel; Python standard library only."""
-import json, mimetypes, os, re, shutil, socket, struct, subprocess, threading, time, zlib
+import json, math, mimetypes, os, re, shutil, socket, struct, subprocess, threading, time, zlib
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parent
 SERVER = Path('~/gameservers/dayz-server')
@@ -20,6 +21,34 @@ HISTORY_FILE = SERVER / 'profiles' / 'dayz-control-home-history.json'
 rcon_lock = threading.Lock()
 rcon_cache = {'at': 0.0, 'data': None}
 history_lock = threading.Lock()
+
+# Deliberately curated: editable serverDZ.cfg fields only. Join/admin passwords
+# and every unknown setting stay on disk and are never returned by this API.
+SERVER_SETTING_FIELDS = [
+    ('hostname','Server name','text','Identity',None,None),
+    ('description','Description','text','Identity',None,None),
+    ('maxPlayers','Maximum players','int','Access',1,100),
+    ('enableWhitelist','Whitelist enabled','bool','Access',None,None),
+    ('verifySignatures','Verify signatures','bool','Access',None,None),
+    ('forceSameBuild','Require matching build','bool','Access',None,None),
+    ('disableVoN','Disable voice chat','bool','Gameplay',None,None),
+    ('vonCodecQuality','Voice quality','int','Gameplay',0,30),
+    ('thirdPersonView','Third-person view','int','Gameplay',0,1),
+    ('disableCrosshair','Disable crosshair','bool','Gameplay',None,None),
+    ('disablePersonalLight','Disable personal light','bool','Gameplay',None,None),
+    ('serverTime','Starting world time','time','World clock',None,None),
+    ('serverTimeAcceleration','Day acceleration','float','World clock',0,100),
+    ('serverNightTimeAcceleration','Night acceleration','float','World clock',0,100),
+    ('serverTimePersistent','Persist world time','bool','World clock',None,None),
+    ('loginQueueConcurrentPlayers','Concurrent queue joins','int','Queue',0,100),
+    ('loginQueueMaxPlayers','Maximum queue size','int','Queue',0,500),
+    ('storageAutoFix','Repair storage on startup','bool','Maintenance',None,None),
+    ('logAverageFps','FPS log interval (seconds)','int','Telemetry',0,3600),
+    ('logMemory','Memory log interval (seconds)','int','Telemetry',0,3600),
+    ('logPlayers','Player-count log interval (seconds)','int','Telemetry',0,3600),
+]
+SERVER_SETTING_KEYS = {field[0] for field in SERVER_SETTING_FIELDS}
+ECONOMY_FIELDS = ('nominal','min','lifetime','restock')
 
 def load_config():
     return json.loads(LOADOUT.read_text())
@@ -190,12 +219,23 @@ def server_status():
         props = dict(l.split('=',1) for l in out.strip().splitlines() if '=' in l)
     except Exception:
         props = {}
+    pid=props.get('MainPID','0'); restart_pending=False
+    if props.get('ActiveState')=='active' and pid.isdigit() and int(pid)>0:
+        try:
+            started=subprocess.run(['ps','-p',pid,'-o','lstart='],capture_output=True,text=True,check=True).stdout.strip()
+            process_start=datetime.strptime(started,'%a %b %d %H:%M:%S %Y').astimezone().timestamp()
+            unit=Path('~/.config/systemd/user/dayz-server.service')
+            watch=[SERVER/'serverDZ.cfg',unit,active_mission()/'db'/'types.xml',active_mission()/'init.c']
+            restart_pending=any(p.exists() and p.stat().st_mtime>process_start+2 for p in watch)
+        except (OSError,ValueError,subprocess.SubprocessError):
+            restart_pending=False
     return {
         'state': props.get('ActiveState','unknown'),
         'substate': props.get('SubState','unknown'),
         'online': props.get('ActiveState') == 'active' and props.get('SubState') == 'running',
         'pid': props.get('MainPID','0'),
         'map': current_map(),
+        'restart_pending':restart_pending,
         'mods_client': client,
         'mods_server': server_only,
     }
@@ -446,6 +486,170 @@ def known_players():
 def current_map():
     m=re.search(r'template\s*=\s*"([^"]+)"', (SERVER/'serverDZ.cfg').read_text())
     return m.group(1) if m else ''
+
+def _cfg_line_parts(line):
+    match=re.match(r'^(\s*[A-Za-z][A-Za-z0-9_]*\s*=\s*)(.*)$',line)
+    if not match: return None
+    prefix,tail=match.groups(); quoted=False; escaped=False
+    for index,char in enumerate(tail):
+        if escaped: escaped=False; continue
+        if char=='\\' and quoted: escaped=True; continue
+        if char=='"': quoted=not quoted
+        elif char==';' and not quoted:
+            raw=tail[:index].strip(); suffix=tail[index:]
+            value=raw
+            if len(raw)>=2 and raw[0]=='"' and raw[-1]=='"':
+                value=raw[1:-1].replace('\\"','"').replace('\\\\','\\')
+            return prefix,value,suffix
+    return None
+
+def _read_server_settings():
+    values={}
+    for line in (SERVER/'serverDZ.cfg').read_text(errors='replace').splitlines():
+        match=re.match(r'^\s*([A-Za-z][A-Za-z0-9_]*)\s*=',line)
+        if not match or match.group(1) not in SERVER_SETTING_KEYS: continue
+        parts=_cfg_line_parts(line)
+        if parts: values[match.group(1)]=parts[1]
+    return values
+
+def _settings_payload():
+    values=_read_server_settings()
+    fields=[{'key':key,'label':label,'type':kind,'group':group,'min':minimum,'max':maximum}
+            for key,label,kind,group,minimum,maximum in SERVER_SETTING_FIELDS]
+    return {'map':current_map(),'fields':fields,'settings':values}
+
+def _normalize_setting(key,value):
+    definition=next((f for f in SERVER_SETTING_FIELDS if f[0]==key),None)
+    if not definition: raise ValueError('Setting is not editable: '+str(key))
+    _,label,kind,_,minimum,maximum=definition
+    if kind=='bool':
+        if value is True or str(value).lower() in ('1','true','yes'): return '1'
+        if value is False or str(value).lower() in ('0','false','no'): return '0'
+        raise ValueError(label+' must be enabled or disabled')
+    if kind in ('int','float'):
+        if isinstance(value,bool): raise ValueError(label+' must be numeric')
+        try: number=float(value)
+        except (ValueError,TypeError): raise ValueError(label+' must be numeric')
+        if not math.isfinite(number) or number<minimum or number>maximum:
+            raise ValueError(f'{label} must be between {minimum} and {maximum}')
+        if kind=='int' and not number.is_integer(): raise ValueError(label+' must be a whole number')
+        return str(int(number)) if kind=='int' else format(number,'.8g')
+    if not isinstance(value,str): raise ValueError(label+' must be text')
+    if len(value)>255 or any(c in value for c in '\r\n\x00'): raise ValueError(label+' is too long or contains a line break')
+    if key=='serverTime' and not re.fullmatch(r'(?:SystemTime|\d{4}/\d{2}/\d{2}/\d{2}/\d{2})?',value):
+        raise ValueError('World time must be SystemTime or YYYY/MM/DD/HH/MM')
+    return value
+
+def _write_server_settings(values):
+    if not isinstance(values,dict): raise ValueError('settings must be an object')
+    if set(values)-SERVER_SETTING_KEYS: raise ValueError('Request includes a protected or unsupported serverDZ.cfg field')
+    clean={key:_normalize_setting(key,value) for key,value in values.items()}
+    if not clean: return False
+    path=SERVER/'serverDZ.cfg'; original=path.read_text(errors='replace'); lines=original.splitlines(keepends=True)
+    seen=set(); updated=[]
+    for line in lines:
+        match=re.match(r'^\s*([A-Za-z][A-Za-z0-9_]*)\s*=',line)
+        key=match.group(1) if match else None
+        if key not in clean:
+            updated.append(line); continue
+        parts=_cfg_line_parts(line.rstrip('\r\n'))
+        if not parts: raise ValueError('Could not safely parse '+key+' in serverDZ.cfg')
+        prefix,_,suffix=parts
+        value=clean[key]
+        if next(f[2] for f in SERVER_SETTING_FIELDS if f[0]==key) in ('text','time'):
+            value='"'+value.replace('\\','\\\\').replace('"','\\"')+'"'
+        updated.append(prefix+value+suffix+('\n' if line.endswith('\n') else ''))
+        seen.add(key)
+    for key,value in clean.items():
+        if key in seen: continue
+        kind=next(f[2] for f in SERVER_SETTING_FIELDS if f[0]==key)
+        if kind in ('text','time'): value='"'+value.replace('\\','\\\\').replace('"','\\"')+'"'
+        updated.append(f'\n{key} = {value};\n')
+    new=''.join(updated)
+    if new==original: return False
+    _atomic_server_file(path,new)
+    return True
+
+def _atomic_server_file(path,text):
+    backup=path.with_name(path.name+'.bak')
+    if not backup.exists(): shutil.copy2(path,backup)
+    temp=path.with_name(path.name+'.dayz-control.tmp')
+    temp.write_text(text)
+    os.chmod(temp,path.stat().st_mode & 0o777)
+    temp.replace(path)
+
+def _economy_file():
+    return active_mission()/'db'/'types.xml'
+
+def _read_economy():
+    path=_economy_file(); root=ET.parse(path).getroot(); items=[]
+    for entry in root.findall('type'):
+        name=entry.get('name')
+        if not name: continue
+        row={'classname':name}
+        for field in ECONOMY_FIELDS:
+            raw=entry.findtext(field)
+            if raw is None or not re.fullmatch(r'\s*\d+\s*',raw):
+                raise ValueError(f'{name} has a missing or non-numeric {field} value')
+            row[field]=int(raw.strip())
+        row['category']=next((x.get('name','') for x in entry.findall('category')),'')
+        items.append(row)
+    return {'map':current_map(),'items':items}
+
+def _write_economy(edits):
+    if not isinstance(edits,list) or len(edits)>5000: raise ValueError('items must be a list')
+    path=_economy_file(); text=path.read_text(errors='strict'); root=ET.fromstring(text)
+    current={}
+    for entry in root.findall('type'):
+        name=entry.get('name')
+        if name:
+            current[name]={field:int((entry.findtext(field) or '').strip()) for field in ECONOMY_FIELDS}
+    clean={}
+    for row in edits:
+        if not isinstance(row,dict): raise ValueError('Each economy edit must be an object')
+        name=row.get('classname')
+        if not isinstance(name,str) or name not in current: raise ValueError('Unknown classname: '+str(name))
+        if name in clean: raise ValueError('Duplicate economy edit: '+name)
+        if set(row)-({'classname'}|set(ECONOMY_FIELDS)): raise ValueError('Unsupported economy field')
+        values={}
+        for field,value in row.items():
+            if field=='classname': continue
+            if isinstance(value,bool) or not isinstance(value,int) or not 0<=value<=1000000:
+                raise ValueError(f'{name}.{field} must be a whole number between 0 and 1000000')
+            values[field]=value
+        resulting={**current[name],**values}
+        if resulting['min']>resulting['nominal']:
+            raise ValueError(f'{name}: minimum cannot exceed nominal')
+        if values and resulting!=current[name]: clean[name]=values
+    if not clean: return False
+    token=re.compile(r'<!--.*?-->|<type\b[^>]*>.*?</type\s*>',re.S)
+    attr=re.compile(r'\bname\s*=\s*(["\'])(.*?)\1',re.S)
+    replacements={}
+    for match in token.finditer(text):
+        block=match.group(0)
+        if block.startswith('<!--'): continue
+        name_match=attr.search(block.split('>',1)[0])
+        if not name_match or name_match.group(2) not in clean: continue
+        name=name_match.group(2); updated=block
+        for field,value in clean[name].items():
+            tag=re.compile(r'(<'+field+r'\b[^>]*>)(.*?)(</'+field+r'\s*>)',re.S)
+            def replace_value(found):
+                content=found.group(2)
+                number=re.fullmatch(r'(\s*)\d+(\s*)',content)
+                if not number: raise ValueError(f'{name}.{field} is not a simple numeric element')
+                return found.group(1)+number.group(1)+str(value)+number.group(2)+found.group(3)
+            updated,count=tag.subn(replace_value,updated,count=1)
+            if count!=1: raise ValueError(f'{name} is missing a {field} element')
+        replacements[(match.start(),match.end())]=updated
+    if len(replacements)!=len(clean): raise ValueError('Could not safely locate every requested type entry')
+    pieces=[]; offset=0
+    for (start,end),replacement in sorted(replacements.items()):
+        pieces.extend((text[offset:start],replacement)); offset=end
+    pieces.append(text[offset:]); new=''.join(pieces)
+    ET.fromstring(new)
+    _atomic_server_file(path,new)
+    return True
+
 def _mod_flag(name, values):
     # Always emit a quoted "flag=value" token so mod names containing spaces
     # (e.g. "@ZomBerry Admin Tools") survive as ONE argv entry. Bug history:
@@ -461,6 +665,7 @@ def _strip_existing_flag(exec_line, name):
     exec_line = re.sub(r'\s+'+re.escape(name)+r'=\S+', '', exec_line)
     return exec_line
 def apply_server(data):
+    if 'restart' in data and not isinstance(data['restart'],bool): raise ValueError('restart must be true or false')
     m=data.get('map'); available={x['name'] for x in missions()}
     if m not in available: raise ValueError('Unknown mission')
     if not next(x for x in missions() if x['name']==m)['installed']: raise ValueError('Terrain not installed for '+m)
@@ -481,10 +686,19 @@ def apply_server(data):
     exec_line += _mod_flag('-mod', client)
     exec_line += _mod_flag('-serverMod', server)
     newunit=utxt[:line.start()]+exec_line+utxt[line.end():]
-    if not cfg.with_suffix('.cfg.bak').exists(): shutil.copy2(cfg,cfg.with_suffix('.cfg.bak'))
-    if not unit.with_suffix('.service.bak').exists(): shutil.copy2(unit,unit.with_suffix('.service.bak'))
-    cfg.write_text(new); unit.write_text(newunit)
-    subprocess.run(['systemctl','--user','daemon-reload'],check=True)
+    changed_cfg=new!=txt; changed_unit=newunit!=utxt; changed=changed_cfg or changed_unit
+    if changed_cfg:
+        if not cfg.with_suffix('.cfg.bak').exists(): shutil.copy2(cfg,cfg.with_suffix('.cfg.bak'))
+        cfg.write_text(new)
+    if changed_unit:
+        if not unit.with_suffix('.service.bak').exists(): shutil.copy2(unit,unit.with_suffix('.service.bak'))
+        unit.write_text(newunit)
+        subprocess.run(['systemctl','--user','daemon-reload'],check=True)
+    restart=bool(data.get('restart',True))
+    if changed and restart: subprocess.run(['systemctl','--user','restart','dayz-server.service'],check=True)
+    return {'changed':changed,'restarted':bool(changed and restart)}
+
+def _restart_dayz():
     subprocess.run(['systemctl','--user','restart','dayz-server.service'],check=True)
 class Handler(BaseHTTPRequestHandler):
     def respond(self,obj,status=200):
@@ -498,6 +712,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path=='/api/status': self.respond(server_status())
         elif path=='/api/home': self.respond(home_data())
         elif path=='/api/players': self.respond({'players':known_players()})
+        elif path=='/api/settings': self.respond(_settings_payload())
+        elif path=='/api/economy': self.respond(_read_economy())
         else:
             static_root=(ROOT/'static').resolve()
             candidate=(static_root/path.lstrip('/')).resolve()
@@ -516,9 +732,22 @@ class Handler(BaseHTTPRequestHandler):
                         if not re.fullmatch(r'\d{17}',sid): raise ValueError('Player keys must be 17-digit Steam64 IDs')
                         cfg['players'][sid]={'items':safe_items(v.get('items',[]))}
                     LOADOUT.write_text(json.dumps(cfg,indent=2)+'\n'); apply_loadout(cfg)
-                elif self.path=='/api/server': apply_server(data)
+                elif self.path=='/api/server':
+                    result={'ok':True,**apply_server(data)}
+                elif self.path=='/api/settings':
+                    restart=data.get('restart',False)
+                    if not isinstance(restart,bool): raise ValueError('restart must be true or false')
+                    changed=_write_server_settings(data.get('settings',{}))
+                    if changed and restart: _restart_dayz()
+                    result={'ok':True,'changed':changed,'restarted':bool(changed and restart)}
+                elif self.path=='/api/economy':
+                    restart=data.get('restart',False)
+                    if not isinstance(restart,bool): raise ValueError('restart must be true or false')
+                    changed=_write_economy(data.get('items',[]))
+                    if changed and restart: _restart_dayz()
+                    result={'ok':True,'changed':changed,'restarted':bool(changed and restart)}
                 else: return self.respond({'error':'not found'},404)
-            self.respond({'ok':True})
+            self.respond(locals().get('result',{'ok':True}))
         except Exception as e: self.respond({'error':str(e)},400)
     def log_message(self,*args): pass
 if __name__=='__main__':

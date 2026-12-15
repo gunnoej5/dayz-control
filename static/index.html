@@ -40,6 +40,7 @@ section{display:none}section.active{display:block}.card{background:linear-gradie
 .home-metrics{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin:18px 0}.home-metric{margin:0!important;min-height:116px;display:flex;flex-direction:column;justify-content:center}.home-label{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted)}.home-value{font-size:27px;font-weight:700;margin:8px 0 4px;overflow-wrap:anywhere}.home-detail{font-size:12px;color:var(--muted)}
 .home-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}.home-facts{display:grid;gap:10px}.home-fact{display:flex;justify-content:space-between;gap:14px;border-bottom:1px solid #293a30;padding:7px 0}.home-fact span:first-child{color:var(--muted)}.home-fact strong{text-align:right;overflow-wrap:anywhere}.home-mods{display:flex;flex-wrap:wrap;gap:8px}.home-mod{border:1px solid var(--line);background:#202e25;border-radius:999px;padding:6px 10px;font-size:13px}.home-mod small{color:var(--muted);margin-left:6px}.connections{display:grid}.connection-row{display:flex;justify-content:space-between;gap:12px;padding:9px 2px;border-bottom:1px solid #293a30}.connection-row:last-child{border-bottom:0}.connection-time{color:var(--muted);font-size:12px;white-space:nowrap}
 .home-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:14px;margin-bottom:16px}.home-chart{margin:0!important;min-width:0}.chart-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px}.chart-heading h2{margin:0}.chart-value{color:var(--ink);font-size:18px;font-variant-numeric:tabular-nums}.chart-svg{display:block;width:100%;height:180px;margin-top:8px;overflow:visible}.chart-grid{stroke:#ffffff18;stroke-width:1}.chart-line{fill:none;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}.chart-area{opacity:.12}.chart-dot{stroke:#101712;stroke-width:2}.chart-label{fill:#92a096;font:10px system-ui,sans-serif}.chart-empty{height:180px;display:grid;place-items:center;color:var(--muted);font-size:13px}.online-list{display:grid;gap:0}.online-player{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;padding:9px 2px;border-bottom:1px solid #293a30}.online-player:last-child{border:0}.online-ping{font-variant-numeric:tabular-nums;color:var(--accent)}
+.config-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.config-actions .primary{border-color:#789c66;color:var(--ink);background:#293a2e}.config-status{min-height:1.5em;margin:8px 0 0;color:var(--muted)}.economy-toolbar{margin:12px 0}.economy-table-wrap{overflow:auto;border:1px solid var(--line);border-radius:8px;max-height:65vh}.economy-table{width:100%;border-collapse:collapse;min-width:760px;font-variant-numeric:tabular-nums}.economy-table th,.economy-table td{padding:7px 8px;border-bottom:1px solid #293a30;text-align:left}.economy-table th{position:sticky;top:0;background:#202e25;z-index:1;color:var(--muted);font-size:12px}.economy-table td input[type=number]{width:88px;padding:6px}.economy-table td:first-child,.economy-table th:first-child{width:36px}.economy-table tr:last-child td{border-bottom:0}.economy-class{font-weight:600;white-space:nowrap}.economy-muted{color:var(--muted);font-size:12px}.setting-group{margin:18px 0}.setting-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px}.setting-field{display:grid;gap:5px;padding:10px;border:1px solid #293a30;border-radius:8px;background:#121b16}.setting-field input,.setting-field select{width:100%}.setting-field textarea{min-height:62px;resize:vertical}
 @media(max-width:1100px){.home-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:800px){.home-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:620px){.home-columns{grid-template-columns:1fr}.home-value{font-size:23px}}
@@ -48,7 +49,7 @@ section{display:none}section.active{display:block}.card{background:linear-gradie
 </style>
 </head>
 <body>
-<header><a class="home-logo-link" id="homeLogo" href="#home" aria-label="Go to DayZ Control Home"><img class="logo-watermark" src="/dayz-logo-white.png" alt="DayZ"></a><h1>DayZ Control</h1><nav><button class="tab active" data-tab="home">Home</button><button class="tab" data-tab="loadouts">Loadouts</button><button class="tab" data-tab="server">Mods &amp; Map</button></nav></header>
+<header><a class="home-logo-link" id="homeLogo" href="#home" aria-label="Go to DayZ Control Home"><img class="logo-watermark" src="/dayz-logo-white.png" alt="DayZ"></a><h1>DayZ Control</h1><nav><button class="tab active" data-tab="home">Home</button><button class="tab" data-tab="loadouts">Loadouts</button><button class="tab" data-tab="server">Server Configuration</button></nav></header>
 <div class="status-bar" id="statusBar"><div class="status-bar-inner"><span class="dot" id="statusDot"></span><b id="statusText">Checking…</b><span id="statusMods"></span></div></div>
 <main>
 <section id="home" class="active">
@@ -89,6 +90,7 @@ section{display:none}section.active{display:block}.card{background:linear-gradie
 <button class="toolbar" id="applyLoadouts">Apply &amp; Restart</button><p id="loadStatus" class="status"></p>
 </section>
 <section id="server">
+<div class="card"><h2>Map &amp; Mods</h2><p class="hint">Choose the terrain and installed mod flags. Changes can be saved for a later restart or applied immediately.</p></div>
 <div class="card"><h2>Map</h2><select id="map"></select><p id="mapHint" class="hint"></p></div>
 <div class="card map-showcase">
  <div class="map-gallery"><img class="map-gallery-main" id="mapGalleryMain" src="/sakhal-frontcover.jpg" alt="Selected DayZ terrain"><div class="map-thumbs" id="mapThumbs" aria-label="Selected map image gallery"></div></div>
@@ -96,7 +98,18 @@ section{display:none}section.active{display:block}.card{background:linear-gradie
 </div>
 <div class="card"><h2>Running Mods</h2><p class="hint">Client/server flags from the current launch config. If the server is offline, these are the mods configured for its next launch.</p><div id="runningMods"><span class="mod-empty">Checking server status…</span></div></div>
 <div class="card"><h2>Available Mods</h2><p class="hint">Installed @-folders/symlinks you can assign. Choices initialize from the running server flags.</p><div id="mods"></div></div>
-<button id="applyServer">Apply &amp; Restart</button><p id="serverStatus" class="status"></p>
+<div class="config-actions"><button id="applyServerNext">Apply for next restart</button><button id="applyServerRestart" class="primary">Apply and restart</button></div><p id="serverStatus" class="config-status"></p>
+ <div class="card"><h2>Loot Economy · active map types.xml</h2><p class="hint">Edit nominal, minimum, lifetime, and restock values. Changes are validated and saved to the selected map’s types.xml; the loot economy reloads on server restart.</p>
+ <p class="economy-muted" id="economyMap">Loading active map economy…</p>
+ <div class="row economy-toolbar"><input type="search" id="economySearch" placeholder="Filter by classname…" aria-label="Filter economy item classnames"><select id="economyCategory" aria-label="Filter economy category"><option value="">All categories</option></select><span class="economy-muted" id="economyCount"></span></div>
+ <div class="row economy-toolbar"><label for="bulkEconomyField">Bulk-adjust selected</label><select id="bulkEconomyField"><option value="nominal">Nominal</option><option value="min">Minimum</option><option value="lifetime">Lifetime</option><option value="restock">Restock</option></select><input type="number" id="bulkEconomyPercent" value="10" min="-100" max="1000" step="1" aria-label="Bulk adjustment percentage" style="width:100px"><span class="economy-muted">%</span><button id="bulkEconomyApply" type="button">Adjust selected</button><span class="economy-muted" id="economySelectionCount">0 selected</span></div>
+ <div class="economy-table-wrap"><table class="economy-table"><thead><tr><th><input type="checkbox" id="selectVisibleEconomy" aria-label="Select visible rows"></th><th>Item</th><th>Nominal</th><th>Min</th><th>Lifetime (s)</th><th>Restock (s)</th></tr></thead><tbody id="economyRows"><tr><td colspan="6" class="economy-muted">Loading economy data…</td></tr></tbody></table></div>
+ <div class="row economy-toolbar"><button id="economyPrevious" type="button">Previous</button><span class="economy-muted" id="economyPage">Page 1</span><button id="economyNext" type="button">Next</button><label for="economyPageSize">Rows</label><select id="economyPageSize"><option>50</option><option>100</option><option>200</option></select></div>
+ <div class="config-actions"><button id="applyEconomyNext">Apply for next restart</button><button id="applyEconomyRestart" class="primary">Apply and restart</button></div><p id="economyStatus" class="config-status"></p>
+</div>
+<div class="card"><h2>Server Settings · serverDZ.cfg</h2><p class="hint">Curated editable settings only. Passwords, secrets, and unsupported entries stay private and untouched. Choose whether to save for a later restart or restart now.</p><p class="economy-muted" id="settingsMap">Loading settings…</p><div id="serverSettings"></div>
+ <div class="config-actions"><button id="applySettingsNext">Apply for next restart</button><button id="applySettingsRestart" class="primary">Apply and restart</button></div><p id="settingsStatus" class="config-status"></p>
+</div>
 </section>
 </main>
 <script>
@@ -191,12 +204,36 @@ async function saveLoadouts(){
  config=c;document.getElementById('loadStatus').textContent='Applied and restarted.'
  }catch(e){document.getElementById('loadStatus').textContent=e.message}
 }
-async function saveServer(){
+async function saveServer(restart){
  try{var mods={};document.querySelectorAll('[data-mod]').forEach(function(x){mods[x.dataset.mod]=x.value});
- await api('/api/server',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({map:document.getElementById('map').value,mods:mods})});
- document.getElementById('serverStatus').textContent='Applied and restarted.';modSelectionsDirty=false;await refreshStatus()
+ var result=await api('/api/server',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({map:document.getElementById('map').value,mods:mods,restart:restart})});
+ document.getElementById('serverStatus').textContent=!result.changed?'No configuration changes.':restart?'Applied and restarted.':'Saved for the next restart.';modSelectionsDirty=false;await refreshStatus()
  }catch(e){document.getElementById('serverStatus').textContent=e.message}
 }
+var economyItems=[],economyEdits={},economySelected=new Set(),economyPageIndex=0,serverSettingsFields=[];
+function economyFiltered(){var query=document.getElementById('economySearch').value.trim().toLowerCase(),category=document.getElementById('economyCategory').value;return economyItems.filter(function(item){return (!query||item.classname.toLowerCase().includes(query))&&(!category||item.category===category)})}
+function trackEconomyEdit(item,field,value){item[field]=value;var original=economyItems._original[item.classname][field],edit=economyEdits[item.classname]||(economyEdits[item.classname]={classname:item.classname});if(value===original)delete edit[field];else edit[field]=value;if(Object.keys(edit).length===1)delete economyEdits[item.classname]}
+function updateEconomySelectionCount(){document.getElementById('economySelectionCount').textContent=economySelected.size+' selected'}
+function renderEconomyPage(){
+ var filtered=economyFiltered(),size=Number(document.getElementById('economyPageSize').value)||50,pages=Math.max(1,Math.ceil(filtered.length/size));economyPageIndex=Math.min(economyPageIndex,pages-1);var rows=filtered.slice(economyPageIndex*size,(economyPageIndex+1)*size),body=document.getElementById('economyRows');body.textContent='';
+ document.getElementById('economyCount').textContent=filtered.length.toLocaleString()+' of '+economyItems.length.toLocaleString()+' items';document.getElementById('economyPage').textContent='Page '+(economyPageIndex+1)+' of '+pages;document.getElementById('economyPrevious').disabled=economyPageIndex===0;document.getElementById('economyNext').disabled=economyPageIndex>=pages-1;
+ rows.forEach(function(item){var tr=el('tr'),selectCell=el('td'),check=el('input');check.type='checkbox';check.checked=economySelected.has(item.classname);check.onchange=function(){if(check.checked)economySelected.add(item.classname);else economySelected.delete(item.classname);updateEconomySelectionCount();syncEconomySelectVisible()};selectCell.append(check);tr.append(selectCell,el('td','economy-class',item.classname));
+  ['nominal','min','lifetime','restock'].forEach(function(field){var td=el('td'),input=el('input');input.type='number';input.min='0';input.max='1000000';input.step='1';input.value=item[field];input.setAttribute('aria-label',item.classname+' '+field);input.onchange=function(){var n=Number(input.value);if(!Number.isInteger(n)||n<0||n>1000000){input.value=item[field];return}trackEconomyEdit(item,field,n)};td.append(input);tr.append(td)});body.append(tr)
+ });
+ if(!rows.length){var empty=el('tr'),cell=el('td','economy-muted','No matching items.');cell.colSpan=6;empty.append(cell);body.append(empty)}
+ syncEconomySelectVisible();updateEconomySelectionCount()
+}
+function syncEconomySelectVisible(){var checks=Array.from(document.querySelectorAll('#economyRows input[type=checkbox]')),select=document.getElementById('selectVisibleEconomy');select.checked=checks.length>0&&checks.every(function(x){return x.checked});select.indeterminate=checks.some(function(x){return x.checked})&&!select.checked}
+async function loadEconomy(){var data=await api('/api/economy');economyItems=data.items||[];economyItems._original={};economyItems.forEach(function(item){economyItems._original[item.classname]={nominal:item.nominal,min:item.min,lifetime:item.lifetime,restock:item.restock}});economyEdits={};economySelected.clear();economyPageIndex=0;document.getElementById('economyMap').textContent='Configured map: '+data.map.replace(/^dayzOffline\./,'')+' · '+economyItems.length.toLocaleString()+' item types';var category=document.getElementById('economyCategory'),current=category.value;category.innerHTML='';category.append(el('option','','All categories'));category.firstChild.value='';Array.from(new Set(economyItems.map(function(x){return x.category}).filter(Boolean))).sort().forEach(function(name){var option=el('option','',name);option.value=name;category.append(option)});category.value=current;renderEconomyPage()}
+function renderSettings(data){serverSettingsFields=data.fields||[];document.getElementById('settingsMap').textContent='Current map setting: '+data.map.replace(/^dayzOffline\./,'')+' · protected password fields are omitted';var host=document.getElementById('serverSettings');host.textContent='';var groups={};serverSettingsFields.forEach(function(field){(groups[field.group]||(groups[field.group]=[])).push(field)});Object.keys(groups).forEach(function(group){var section=el('div','setting-group');section.append(el('h3','',group));var grid=el('div','setting-grid');groups[group].forEach(function(field){var label=el('label','setting-field'),title=el('span','',field.label),input;
+  if(field.type==='bool'){input=el('select');var original=Object.prototype.hasOwnProperty.call(data.settings,field.key)?data.settings[field.key]:'';if(original===''){var unset=el('option','','Use DayZ default (not set)');unset.value='';input.append(unset)}[['1','Enabled'],['0','Disabled']].forEach(function(option){var o=el('option','',option[1]);o.value=option[0];input.append(o)})}
+  else if(field.key==='description'){input=el('textarea');input.maxLength=255}
+  else{input=el('input');input.type=field.type==='int'||field.type==='float'?'number':'text';if(input.type==='number'){input.min=field.min;input.max=field.max;input.step=field.type==='int'?'1':'any'}if(field.key==='serverTime')input.placeholder='SystemTime or YYYY/MM/DD/HH/MM'}
+  input.dataset.setting=field.key;input.dataset.original=Object.prototype.hasOwnProperty.call(data.settings,field.key)?data.settings[field.key]:'';input.value=input.dataset.original;label.append(title,input);grid.append(label)
+ });section.append(grid);host.append(section)})}
+async function loadSettings(){renderSettings(await api('/api/settings'))}
+async function saveEconomy(restart){try{if(!Object.keys(economyEdits).length){document.getElementById('economyStatus').textContent='No economy edits to save.';return}var result=await api('/api/economy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items:Object.values(economyEdits),restart:restart})});await loadEconomy();document.getElementById('economyStatus').textContent=result.restarted?'Saved and server restarted.':'Saved for the next restart.';if(result.restarted)await refreshStatus()}catch(e){document.getElementById('economyStatus').textContent=e.message}}
+async function saveSettings(restart){try{var settings={};document.querySelectorAll('[data-setting]').forEach(function(input){if(input.value!==input.dataset.original)settings[input.dataset.setting]=input.value});if(!Object.keys(settings).length){document.getElementById('settingsStatus').textContent='No server setting changes to save.';return}var result=await api('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({settings:settings,restart:restart})});await loadSettings();document.getElementById('settingsStatus').textContent=result.restarted?'Saved and server restarted.':'Saved for the next restart.';if(result.restarted)await refreshStatus()}catch(e){document.getElementById('settingsStatus').textContent=e.message}}
 var mapShowcases={
  'dayzOffline.chernarusplus':{eyebrow:'CHERNARUS',title:'CHERNARUS — THE NORTHERN PROVINCE',description:'Explore DayZ’s iconic northern province: broad forests, rolling valleys, coastal towns, and abandoned military sites.',details:'Official 2025 topographic map · 1:28,000 scale.',source:'https://store.bistudio.com/products/dayz-chernarus-printed-map-2025-edition',sourceText:'View the official Chernarus map ↗',images:[
   {src:'/chernarus-map.jpg',alt:'Official Chernarus 2025 map cover'},
@@ -249,7 +286,13 @@ function updateMapSelection(){
 function activateTab(name){document.querySelectorAll('.tab,section').forEach(function(x){x.classList.remove('active')});var button=document.querySelector('.tab[data-tab="'+name+'"]'),section=document.getElementById(name);if(button)button.classList.add('active');if(section)section.classList.add('active')}
 document.querySelectorAll('.tab').forEach(function(b){b.onclick=function(){activateTab(b.dataset.tab)}});
 document.getElementById('homeLogo').onclick=function(){activateTab('home')};
-document.getElementById('addPlayer').onclick=function(){addPlayer()};document.getElementById('addKnownPlayer').onclick=function(){var id=document.getElementById('knownPlayers').value;if(id)addPlayer(id)};document.getElementById('applyLoadouts').onclick=saveLoadouts;document.getElementById('applyServer').onclick=saveServer;
+document.getElementById('addPlayer').onclick=function(){addPlayer()};document.getElementById('addKnownPlayer').onclick=function(){var id=document.getElementById('knownPlayers').value;if(id)addPlayer(id)};document.getElementById('applyLoadouts').onclick=saveLoadouts;
+document.getElementById('applyServerNext').onclick=function(){saveServer(false)};document.getElementById('applyServerRestart').onclick=function(){saveServer(true)};
+document.getElementById('applyEconomyNext').onclick=function(){saveEconomy(false)};document.getElementById('applyEconomyRestart').onclick=function(){saveEconomy(true)};
+document.getElementById('applySettingsNext').onclick=function(){saveSettings(false)};document.getElementById('applySettingsRestart').onclick=function(){saveSettings(true)};
+document.getElementById('economySearch').oninput=function(){economyPageIndex=0;renderEconomyPage()};document.getElementById('economyCategory').onchange=function(){economyPageIndex=0;renderEconomyPage()};document.getElementById('economyPageSize').onchange=function(){economyPageIndex=0;renderEconomyPage()};document.getElementById('economyPrevious').onclick=function(){economyPageIndex=Math.max(0,economyPageIndex-1);renderEconomyPage()};document.getElementById('economyNext').onclick=function(){economyPageIndex++;renderEconomyPage()};
+document.getElementById('selectVisibleEconomy').onchange=function(){var selected=this.checked;document.querySelectorAll('#economyRows input[type=checkbox]').forEach(function(check){var name=check.closest('tr').querySelector('.economy-class').textContent;if(selected)economySelected.add(name);else economySelected.delete(name);check.checked=selected});updateEconomySelectionCount()};
+document.getElementById('bulkEconomyApply').onclick=function(){var percent=Number(document.getElementById('bulkEconomyPercent').value),field=document.getElementById('bulkEconomyField').value;if(!Number.isFinite(percent)||percent< -100||percent>1000){document.getElementById('economyStatus').textContent='Bulk percentage must be between −100% and 1000%.';return}economySelected.forEach(function(name){var item=economyItems.find(function(x){return x.classname===name});if(!item)return;var value=Math.max(0,Math.min(1000000,Math.round(item[field]*(1+percent/100))));trackEconomyEdit(item,field,value)});renderEconomyPage();document.getElementById('economyStatus').textContent=Object.keys(economyEdits).length+' item types have unsaved edits.'};
 async function refreshStatus(){
  try{
   var started=performance.now(),h=await api('/api/home'),rtt=performance.now()-started,s=h.status;
@@ -257,7 +300,7 @@ async function refreshStatus(){
   var dot=document.getElementById('statusDot'),text=document.getElementById('statusText'),mods=document.getElementById('statusMods');
   serverStatusSnapshot=s;
   dot.className='dot '+(s.online?'on':'off');
-  text.textContent='Server: '+(s.online?'ONLINE':'OFFLINE')+' ('+s.map+')';
+  text.textContent='Server: '+(s.online?'ONLINE':'OFFLINE')+' ('+s.map+')'+(s.restart_pending?' · RESTART PENDING':'');
   var allMods=s.mods_client.map(function(m){return {name:m,scope:'Client'}}).concat(s.mods_server.map(function(m){return {name:m,scope:'Server'}}));
   mods.textContent='';allMods.forEach(function(m){mods.append(el('span','mod-chip',m.name+(m.scope==='Server'?' (server-only)':'')))});
   if(!allMods.length)mods.append(el('span','hint','No mods configured'));
@@ -346,7 +389,8 @@ refreshStatus();setInterval(refreshStatus,10000);
    [['unused','Unused'],['client','Client mod (-mod)'],['server','Server-only mod (-serverMod)']].forEach(function(v){var o=el('option','',v[1]);o.value=v[0];select.append(o)});select.onchange=function(){modSelectionsDirty=true};d.append(label,select);md.append(d)
   });
   syncAvailableModSelections();
- }catch(e){document.body.append(el('p','status','Load error: '+e.message))}
+  await Promise.allSettled([loadEconomy().catch(function(e){document.getElementById('economyStatus').textContent='Could not load types.xml: '+e.message}),loadSettings().catch(function(e){document.getElementById('settingsStatus').textContent='Could not load server settings: '+e.message})]);
+}catch(e){document.body.append(el('p','status','Load error: '+e.message))}
 })();
 </script>
 </body>
