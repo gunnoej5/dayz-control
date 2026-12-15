@@ -152,9 +152,25 @@ async function saveServer(){
  }catch(e){document.getElementById('serverStatus').textContent=e.message}
 }
 var mapShowcases={
- 'dayzOffline.chernarusplus':{eyebrow:'CHERNARUS',title:'CHERNARUS — THE NORTHERN PROVINCE',description:'Explore DayZ’s iconic northern province: broad forests, rolling valleys, coastal towns, and abandoned military sites.',details:'Official 2025 topographic map · 1:28,000 scale.',source:'https://store.bistudio.com/products/dayz-chernarus-printed-map-2025-edition',sourceText:'View the official Chernarus map ↗',images:[{src:'/chernarus-map.jpg',alt:'Official Chernarus 2025 printed map cover'}]},
- 'dayzOffline.enoch':{eyebrow:'LIVONIA',title:'LIVONIA — THE GREEN FRONTIER',description:'A lush, unforgiving southern landscape of dense forests, wetlands, rivers, and fractured settlements.',details:'Official topographic map · 1:25,000 scale.',source:'https://store.bistudio.com/products/dayz-livonia-printed-map',sourceText:'View the official Livonia map ↗',images:[{src:'/livonia-map.jpg',alt:'Official Livonia printed map cover'}]},
- 'dayzOffline.nasdara':{eyebrow:'DAYZ BADLANDS',title:'NASDARA — THE ARID FRONTIER',description:'The Badlands terrain spans jagged mountains and arid plains, with abandoned oil fields, evacuation zones, and crumbling military bases.',details:'A dry spring brings heat exposure and sandstorms; water is scarce.',source:'https://dayz.com/article/general/dayz-badlands-out-now',sourceText:'Explore the official Badlands overview ↗',images:[{src:'/nasdara-badlands.jpg',alt:'Official DayZ Badlands and Nasdara expansion artwork'}]},
+ 'dayzOffline.chernarusplus':{eyebrow:'CHERNARUS',title:'CHERNARUS — THE NORTHERN PROVINCE',description:'Explore DayZ’s iconic northern province: broad forests, rolling valleys, coastal towns, and abandoned military sites.',details:'Official 2025 topographic map · 1:28,000 scale.',source:'https://store.bistudio.com/products/dayz-chernarus-printed-map-2025-edition',sourceText:'View the official Chernarus map ↗',images:[
+  {src:'/chernarus-map.jpg',alt:'Official Chernarus 2025 map cover'},
+  {src:'/chernarus-gallery-01.jpg',alt:'Official Chernarus 2025 map, full region and cover'},
+  {src:'/chernarus-gallery-02.jpg',alt:'Official Chernarus map detail, coast and islands'},
+  {src:'/chernarus-gallery-03.jpg',alt:'Official Chernarus map detail, Berezino coast'},
+  {src:'/chernarus-gallery-04.jpg',alt:'Official Chernarus map detail, southern settlements'},
+  {src:'/chernarus-gallery-05.jpg',alt:'Official Chernarus map detail, central river valley'}
+ ]},
+ 'dayzOffline.enoch':{eyebrow:'LIVONIA',title:'LIVONIA — THE GREEN FRONTIER',description:'A lush, unforgiving southern landscape of dense forests, wetlands, rivers, and fractured settlements.',details:'Official topographic map · 1:25,000 scale.',source:'https://store.bistudio.com/products/dayz-livonia-printed-map',sourceText:'View the official Livonia map ↗',images:[
+  {src:'/livonia-map.jpg',alt:'Official Livonia map cover'},
+  {src:'/livonia-gallery-01.jpg',alt:'Official Livonia map, full region and map details'},
+  {src:'/livonia-gallery-02.jpg',alt:'Official Livonia map detail, Grabin'},
+  {src:'/livonia-gallery-03.jpg',alt:'Official Livonia map detail, Nadbor'},
+  {src:'/livonia-gallery-04.jpg',alt:'Official Livonia map detail, Topolin'}
+ ]},
+ 'dayzOffline.nasdara':{eyebrow:'DAYZ BADLANDS',title:'NASDARA — THE ARID FRONTIER',description:'The Badlands terrain spans jagged mountains and arid plains, with abandoned oil fields, evacuation zones, and crumbling military bases.',details:'A dry spring brings heat exposure and sandstorms; water is scarce.',source:'https://dayz.com/article/general/dayz-badlands-out-now',sourceText:'Explore the official Badlands overview ↗',images:[
+  {src:'/nasdara-badlands.jpg',alt:'Official DayZ Badlands article artwork'},
+  {src:'/nasdara-trailer.jpg',alt:'Official DayZ Badlands trailer artwork featuring Nasdara'}
+ ]},
  'dayzOffline.sakhal':{eyebrow:'DAYZ FROSTLINE',title:'SAKHAL — THE FROZEN FRONTIER',description:'Explore the full Sakhal region on the official Frostline topographic map. Frozen forests, snowy terrain, ghostly outposts, and a harsh coastline make this one of DayZ’s toughest places to survive.',details:'Official printed map · 1:28,000 scale.',source:'https://store.bistudio.com/products/dayz-frostline-sakhal-printed-map',sourceText:'View the official Sakhal map ↗',images:[
   {src:'/sakhal-frontcover.jpg',alt:'Sakhal map cover — snowy mountain and coast'},
   {src:'/sakhal-gallery-01.jpg',alt:'Official DayZ Frostline Sakhal map detail 1'},
