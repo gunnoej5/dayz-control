@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Small LAN-only DayZ control panel; Python standard library only."""
-import json, mimetypes, os, re, shutil, subprocess, threading
+import json, mimetypes, os, re, shutil, socket, struct, subprocess, threading, time, zlib
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,6 +14,12 @@ START, END = '// >>> DAYZ-CONTROL GENERATED LOADOUT START', '// >>> DAYZ-CONTROL
 lock = threading.Lock()
 home_cache_lock = threading.Lock()
 home_cache = {'at': 0.0, 'data': None}
+RCON_PASSWORD_FILE = SERVER / 'profiles' / 'dayz-control-rcon.secret'
+RCON_PORT = 28016
+HISTORY_FILE = SERVER / 'profiles' / 'dayz-control-home-history.json'
+rcon_lock = threading.Lock()
+rcon_cache = {'at': 0.0, 'data': None}
+history_lock = threading.Lock()
 
 def load_config():
     return json.loads(LOADOUT.read_text())
@@ -194,6 +200,131 @@ def server_status():
         'mods_server': server_only,
     }
 
+def _be_packet(payload):
+    framed=b'\xff'+payload
+    return b'BE'+struct.pack('<I',zlib.crc32(framed)&0xffffffff)+framed
+
+def _be_payload(packet):
+    if len(packet)<8 or packet[:2]!=b'BE' or packet[6]!=0xff:
+        return b''
+    framed=packet[6:]
+    if zlib.crc32(framed)&0xffffffff != struct.unpack('<I',packet[2:6])[0]:
+        return b''
+    return packet[7:]
+
+def _rcon_settings():
+    password=RCON_PASSWORD_FILE.read_text().strip()
+    if not password: raise ValueError('RCon is not configured')
+    return {'rconpassword':password,'rconport':str(RCON_PORT)}
+
+def _rcon_command(command):
+    cfg=_rcon_settings(); port=int(cfg['rconport']); password=cfg['rconpassword']
+    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+        sock.settimeout(1.0); sock.connect(('127.0.0.1',port))
+        sock.send(_be_packet(b'\x00'+password.encode('ascii')))
+        logged_in=False
+        for _ in range(4):
+            try: payload=_be_payload(sock.recv(4096))
+            except socket.timeout: break
+            if len(payload)>=2 and payload[0]==0:
+                logged_in=payload[1]==1; break
+        if not logged_in: raise ConnectionError('BattlEye RCon login failed or timed out')
+        seq=0
+        sock.send(_be_packet(b'\x01'+bytes([seq])+command.encode('ascii')))
+        pieces={}; expected=None; body=None; deadline=time.monotonic()+2.0
+        while time.monotonic()<deadline:
+            try: payload=_be_payload(sock.recv(8192))
+            except socket.timeout: break
+            if len(payload)<2: continue
+            if payload[0]==2:
+                sock.send(_be_packet(b'\x02'+payload[1:2])); continue
+            if payload[0]!=1 or payload[1]!=seq: continue
+            chunk=payload[2:]
+            if len(chunk)>=3 and chunk[0]==0:
+                expected=chunk[1]; pieces[chunk[2]]=chunk[3:]
+                if expected and len(pieces)>=expected: break
+            elif chunk:
+                body=chunk; break
+            elif body is not None: break
+        try: sock.send(_be_packet(b'\x01'+bytes([1])+b'@logout'))
+        except OSError: pass
+        if expected is not None:
+            return b''.join(pieces.get(i,b'') for i in range(expected)).decode('cp1252','replace')
+        if body is not None: return body.decode('cp1252','replace')
+        raise TimeoutError('BattlEye RCon did not return the players list')
+
+def _parse_rcon_players(output):
+    players=[]
+    for line in output.splitlines():
+        match=re.match(r'^\s*Player\s+#?(\d+)\s+"(.+?)".*?ping\s*[=:]\s*(\d+)',line,re.I)
+        if match:
+            players.append({'slot':int(match.group(1)),'name':match.group(2),'ping_ms':int(match.group(3))}); continue
+        # BattlEye's standard table is slot, address, ping, GUID, name. Keep
+        # only slot/name/ping in the API; never surface addresses or GUIDs.
+        match=re.match(r'^\s*#?\s*(\d+)\s+(?:\[[^]]+\]|\S+:\d+)\s+(\d+)\s+\S+\s+(.+?)\s*$',line)
+        if match:
+            players.append({'slot':int(match.group(1)),'ping_ms':int(match.group(2)),'name':match.group(3)})
+    return players
+
+def live_players():
+    now=time.monotonic()
+    with rcon_lock:
+        if rcon_cache['data'] is not None and now-rcon_cache['at']<8:
+            return rcon_cache['data']
+        try:
+            output=_rcon_command('players')
+            players=_parse_rcon_players(output)
+            no_players=bool(re.search(r'no players|0 players',output,re.I))
+            data={'available':True,'players':players,
+                  'count':len(players) if players or no_players else None,
+                  'avg_ping_ms':round(sum(p['ping_ms'] for p in players)/len(players)) if players else None,
+                  'max_ping_ms':max((p['ping_ms'] for p in players),default=None),
+                  'detail':'Live BattlEye player list' if players or no_players else 'RCon connected; player response format was not recognized'}
+        except Exception as exc:
+            # Do not return config text, password, raw packets, or player IP/GUID.
+            data={'available':False,'players':[],'count':None,'avg_ping_ms':None,'max_ping_ms':None,
+                  'detail':str(exc) if str(exc) in ('RCon is not configured','BattlEye RCon login failed or timed out','BattlEye RCon did not return the players list') else 'BattlEye RCon unavailable'}
+        rcon_cache.update(at=now,data=data)
+        return data
+
+def latest_logged_metrics():
+    profile=SERVER/'profiles'; files=[profile/'server_console.log']
+    files+=sorted(profile.glob('*.RPT'),key=lambda p:p.stat().st_mtime,reverse=True)[:1]
+    text=[]
+    for path in files:
+        if path.is_file():
+            try: text.extend(path.read_text(errors='replace').splitlines()[-2500:])
+            except OSError: pass
+    joined='\n'.join(text)
+    fps=re.findall(r'(?:Average server FPS|Average FPS)\s*:\s*([0-9]+(?:\.[0-9]+)?)',joined,re.I)
+    memory=re.findall(r'Used memory\s*:\s*([0-9]+(?:\.[0-9]+)?)\s*(KB|MB|GB)',joined,re.I)
+    players=re.findall(r'Players\s*:\s*(\d+)\s+in total',joined,re.I)
+    memory_mb=None
+    if memory:
+        amount,unit=memory[-1]; scale={'KB':1/1024,'MB':1,'GB':1024}[unit.upper()]
+        memory_mb=round(float(amount)*scale,1)
+    return {'fps':round(float(fps[-1]),1) if fps else None,'memory_mb':memory_mb,
+            'players':int(players[-1]) if players else None}
+
+def record_home_sample(sample):
+    now=time.time()
+    with history_lock:
+        try:
+            samples=json.loads(HISTORY_FILE.read_text()) if HISTORY_FILE.exists() else []
+            if not isinstance(samples,list): samples=[]
+        except (OSError,ValueError): samples=[]
+        if samples:
+            try:
+                if now-float(samples[-1].get('epoch',0))<30: return samples[-720:]
+            except (TypeError,ValueError): pass
+        sample['epoch']=now
+        samples.append(sample)
+        samples=samples[-720:]
+        temp=HISTORY_FILE.with_suffix('.tmp')
+        temp.write_text(json.dumps(samples,separators=(',',':'))+'\n')
+        os.chmod(temp,0o600); temp.replace(HISTORY_FILE)
+        return samples
+
 def home_overview():
     # Read a bounded set of retained RPTs. These provide successful connect
     # events and Steam64 IDs, but do not reliably represent who is online now
@@ -235,12 +366,18 @@ def home_overview():
     def number(key, default):
         try: return float(cfg_value(key,str(default)))
         except ValueError: return default
-    now=datetime.now().astimezone()
+    now=datetime.now().astimezone(); rcon=live_players(); logged=latest_logged_metrics(); fps=logged['fps']
+    dayz_memory=logged['memory_mb'] if logged['memory_mb'] is not None else memory_mb
+    history=record_home_sample({'time':now.strftime('%H:%M'),
+        'players':rcon['count'] if rcon['count'] is not None else logged['players'],
+        'ping_ms':rcon['avg_ping_ms'],'fps':fps,'cpu_pct':cpu_percent,'memory_mb':dayz_memory})
     return {
         'status':status,
         'players':{'connections':total,'unique_players':len(unique),'recent':connections[:8],
-                   'source':'last 100 retained server RPT logs'},
-        'resources':{'memory_mb':memory_mb,'cpu_percent_avg':cpu_percent},
+                   'source':'last 100 retained server RPT logs','live':rcon},
+        'resources':{'memory_mb':dayz_memory,'memory_source':'DayZ log' if logged['memory_mb'] is not None else 'Linux RSS',
+                     'cpu_percent_avg':cpu_percent,'fps':fps},
+        'history':history,
         'clock':{'mode':cfg_value('serverTime','unknown'),'host_local':now.strftime('%I:%M %p %Z').lstrip('0'),
                  'day_acceleration':number('serverTimeAcceleration',1),
                  'night_acceleration':number('serverNightTimeAcceleration',1),
@@ -359,4 +496,11 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e: self.respond({'error':str(e)},400)
     def log_message(self,*args): pass
 if __name__=='__main__':
-    os.chdir(ROOT); print('DayZ control listening on 0.0.0.0:9797',flush=True); ThreadingHTTPServer(('0.0.0.0',9797),Handler).serve_forever()
+    os.chdir(ROOT); print('DayZ control listening on 0.0.0.0:9797',flush=True)
+    def sample_home_periodically():
+        while True:
+            try: home_data()
+            except Exception: pass
+            time.sleep(30)
+    threading.Thread(target=sample_home_periodically,daemon=True,name='home-telemetry').start()
+    ThreadingHTTPServer(('0.0.0.0',9797),Handler).serve_forever()

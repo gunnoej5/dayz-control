@@ -37,8 +37,10 @@ section{display:none}section.active{display:block}.card{background:linear-gradie
 .map-thumbs{display:flex;gap:8px;justify-content:center;margin-top:10px}.map-thumb{width:54px;height:54px;padding:2px;flex:0 0 auto;background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:hidden;opacity:.68;transition:opacity .15s,border-color .15s,transform .15s}.map-thumb img{width:100%;height:100%;object-fit:cover;display:block}.map-thumb:hover,.map-thumb:focus-visible,.map-thumb[aria-pressed="true"]{opacity:1;border-color:var(--accent);transform:translateY(-2px)}
 .map-copy .eyebrow{font-size:11px;letter-spacing:.15em;color:var(--accent);font-weight:700}.map-copy h2{font-size:25px;margin:7px 0 12px}.map-copy p{color:#c0cec3;line-height:1.65;max-width:58ch}.map-source{display:inline-flex;margin-top:8px;color:var(--accent);font-size:13px;text-decoration:none;border-bottom:1px solid #b5d79b66;padding-bottom:3px}.map-source:hover{border-color:var(--accent)}
 #runningMods{display:flex;flex-wrap:wrap;gap:8px}.running-mod-chip{display:inline-flex;align-items:center;gap:7px;background:#14231a;border:1px solid #45614a;border-radius:999px;padding:6px 11px;color:var(--ink);font-size:13px}.running-mod-chip small{font-size:10px;color:var(--accent);text-transform:uppercase;letter-spacing:.06em}.mod-empty{color:var(--muted);font-size:13px}
-.home-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:18px 0}.home-metric{margin:0!important;min-height:130px;display:flex;flex-direction:column;justify-content:center}.home-label{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted)}.home-value{font-size:27px;font-weight:700;margin:8px 0 4px;overflow-wrap:anywhere}.home-detail{font-size:12px;color:var(--muted)}
+.home-metrics{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin:18px 0}.home-metric{margin:0!important;min-height:116px;display:flex;flex-direction:column;justify-content:center}.home-label{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted)}.home-value{font-size:27px;font-weight:700;margin:8px 0 4px;overflow-wrap:anywhere}.home-detail{font-size:12px;color:var(--muted)}
 .home-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}.home-facts{display:grid;gap:10px}.home-fact{display:flex;justify-content:space-between;gap:14px;border-bottom:1px solid #293a30;padding:7px 0}.home-fact span:first-child{color:var(--muted)}.home-fact strong{text-align:right;overflow-wrap:anywhere}.home-mods{display:flex;flex-wrap:wrap;gap:8px}.home-mod{border:1px solid var(--line);background:#202e25;border-radius:999px;padding:6px 10px;font-size:13px}.home-mod small{color:var(--muted);margin-left:6px}.connections{display:grid}.connection-row{display:flex;justify-content:space-between;gap:12px;padding:9px 2px;border-bottom:1px solid #293a30}.connection-row:last-child{border-bottom:0}.connection-time{color:var(--muted);font-size:12px;white-space:nowrap}
+.home-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:14px;margin-bottom:16px}.home-chart{margin:0!important;min-width:0}.chart-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px}.chart-heading h2{margin:0}.chart-value{color:var(--ink);font-size:18px;font-variant-numeric:tabular-nums}.chart-svg{display:block;width:100%;height:180px;margin-top:8px;overflow:visible}.chart-grid{stroke:#ffffff18;stroke-width:1}.chart-line{fill:none;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}.chart-area{opacity:.12}.chart-dot{stroke:#101712;stroke-width:2}.chart-label{fill:#92a096;font:10px system-ui,sans-serif}.chart-empty{height:180px;display:grid;place-items:center;color:var(--muted);font-size:13px}.online-list{display:grid;gap:0}.online-player{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;padding:9px 2px;border-bottom:1px solid #293a30}.online-player:last-child{border:0}.online-ping{font-variant-numeric:tabular-nums;color:var(--accent)}
+@media(max-width:1100px){.home-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:800px){.home-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:620px){.home-columns{grid-template-columns:1fr}.home-value{font-size:23px}}
 @media(max-width:720px){header,main{padding:15px}header{min-height:148px;align-items:flex-end;justify-content:center;padding-top:74px;gap:12px}.logo-watermark{left:50%;top:10px;transform:translateX(-50%);height:56px;width:150px}h1{top:74px;font-size:20px}nav{width:100%;justify-content:center}nav button{flex:1;max-width:180px}.categories{grid-template-columns:1fr}.item-name{min-width:100%}.nested{margin-left:8px;padding-left:8px}}
@@ -52,9 +54,18 @@ section{display:none}section.active{display:block}.card{background:linear-gradie
 <section id="home" class="active">
  <div class="home-metrics">
   <div class="card home-metric"><span class="home-label">Server</span><strong class="home-value" id="homeState">Checking…</strong><span class="home-detail" id="homeMap">Waiting for status</span></div>
+  <div class="card home-metric"><span class="home-label">Online now</span><strong class="home-value" id="onlineCount">—</strong><span class="home-detail">Live BattlEye RCon</span></div>
   <div class="card home-metric"><span class="home-label">Successful connects</span><strong class="home-value" id="connectCount">—</strong><span class="home-detail">Across retained server logs</span></div>
   <div class="card home-metric"><span class="home-label">Unique players</span><strong class="home-value" id="uniquePlayers">—</strong><span class="home-detail">Steam accounts seen in those logs</span></div>
+  <div class="card home-metric"><span class="home-label">Average ping</span><strong class="home-value" id="avgPing">—</strong><span class="home-detail">Connected players · milliseconds</span></div>
   <div class="card home-metric"><span class="home-label">Panel RTT</span><strong class="home-value" id="panelRtt">—</strong><span class="home-detail">Browser ↔ dayz-host panel, not per-player game ping</span></div>
+ </div>
+ <div class="home-charts">
+  <div class="card home-chart"><div class="chart-heading"><h2>Players online</h2><strong class="chart-value" id="playerChartValue">—</strong></div><svg class="chart-svg" id="playerChart" role="img" aria-label="Players online over time"></svg><p class="hint">Rolling 6-hour view · history builds as samples arrive</p></div>
+  <div class="card home-chart"><div class="chart-heading"><h2>Average player ping</h2><strong class="chart-value" id="pingChartValue">—</strong></div><svg class="chart-svg" id="pingChart" role="img" aria-label="Average player ping over time"></svg><p class="hint">Milliseconds · live RCon samples</p></div>
+  <div class="card home-chart"><div class="chart-heading"><h2>Server FPS</h2><strong class="chart-value" id="fpsChartValue">—</strong></div><svg class="chart-svg" id="fpsChart" role="img" aria-label="Average server FPS over time"></svg><p class="hint">DayZ built-in periodic average</p></div>
+  <div class="card home-chart"><div class="chart-heading"><h2>Process CPU</h2><strong class="chart-value" id="cpuChartValue">—</strong></div><svg class="chart-svg" id="cpuChart" role="img" aria-label="DayZ server process CPU over time"></svg><p class="hint">Linux process average · not whole-host CPU</p></div>
+  <div class="card home-chart"><div class="chart-heading"><h2>Server memory</h2><strong class="chart-value" id="memoryChartValue">—</strong></div><svg class="chart-svg" id="memoryChart" role="img" aria-label="DayZ server process memory over time"></svg><p class="hint">DayZ built-in memory telemetry · Linux RSS fallback</p></div>
  </div>
  <div class="home-columns">
   <div class="card"><h2>Running Mods</h2><p class="hint">Current launch flags, refreshed every 10 seconds.</p><div class="home-mods" id="homeMods"><span class="hint">Loading…</span></div></div>
@@ -62,10 +73,12 @@ section{display:none}section.active{display:block}.card{background:linear-gradie
    <div class="home-fact"><span>Clock mode</span><strong id="clockMode">—</strong></div>
    <div class="home-fact"><span>Host local time</span><strong id="hostTime">—</strong></div>
    <div class="home-fact"><span>Day / night acceleration</span><strong id="clockRate">—</strong></div>
+   <div class="home-fact"><span>DayZ average server FPS</span><strong id="serverFps">—</strong></div>
    <div class="home-fact"><span>Server process CPU (average)</span><strong id="serverCpu">—</strong></div>
    <div class="home-fact"><span>Server process memory</span><strong id="serverMemory">—</strong></div>
-  </div><p class="hint">The actual accelerated in-game clock and individual player ping aren’t exposed by current telemetry; clock rates are configured values.</p></div>
+  </div><p class="hint">Clock rates are configured values. Server FPS comes from DayZ’s periodic log telemetry.</p></div>
  </div>
+ <div class="card"><h2>Players online · live</h2><div class="online-list" id="onlinePlayers"><span class="hint">Connecting to BattlEye RCon…</span></div><p class="hint" id="rconDetail"></p></div>
  <div class="card"><h2>Recent connections</h2><div class="connections" id="recentConnections"><span class="hint">Loading retained connection logs…</span></div><p class="hint" id="connectionSource"></p></div>
 </section>
 <section id="loadouts">
@@ -260,11 +273,23 @@ function renderHome(h,rtt){
  document.getElementById('connectCount').textContent=p.connections;
  document.getElementById('uniquePlayers').textContent=p.unique_players;
  document.getElementById('panelRtt').textContent=Math.round(rtt)+' ms';
+ var live=p.live||{};
+ document.getElementById('onlineCount').textContent=live.count===null||live.count===undefined?'—':live.count;
+ document.getElementById('avgPing').textContent=live.avg_ping_ms===null||live.avg_ping_ms===undefined?'—':live.avg_ping_ms+' ms';
  document.getElementById('clockMode').textContent=c.mode;
  document.getElementById('hostTime').textContent=c.host_local;
  document.getElementById('clockRate').textContent=c.day_acceleration+'× / '+c.night_acceleration+'×'+(c.persistent?' · persistent':' · reset on restart');
+ document.getElementById('serverFps').textContent=res.fps===null?'Waiting for first log sample':res.fps+' FPS';
  document.getElementById('serverCpu').textContent=res.cpu_percent_avg===null?'Unavailable':res.cpu_percent_avg+'%';
- document.getElementById('serverMemory').textContent=res.memory_mb===null?'Unavailable':res.memory_mb+' MiB RSS';
+ document.getElementById('serverMemory').textContent=res.memory_mb===null?'Unavailable':res.memory_mb+' MiB ('+res.memory_source+')';
+ var charts=[
+  ['playerChart','playerChartValue','players','#a9d28d',' players',0],
+  ['pingChart','pingChartValue','ping_ms','#72c9d1',' ms',0],
+  ['fpsChart','fpsChartValue','fps','#e8bf73',' FPS',1],
+  ['cpuChart','cpuChartValue','cpu_pct','#c792ea','%',1],
+  ['memoryChart','memoryChartValue','memory_mb','#73a7de',' MiB',0]
+ ];
+ charts.forEach(function(item){renderMetricChart(item[0],item[1],h.history||[],item[2],item[3],item[4],item[5])});
  var mods=document.getElementById('homeMods');mods.textContent='';
  s.mods_client.forEach(function(m){var chip=el('span','home-mod');chip.append(document.createTextNode(m),el('small','', 'client'));mods.append(chip)});
  s.mods_server.forEach(function(m){var chip=el('span','home-mod');chip.append(document.createTextNode(m),el('small','', 'server-only'));mods.append(chip)});
@@ -273,6 +298,29 @@ function renderHome(h,rtt){
  if(p.recent.length){p.recent.forEach(function(item){var row=el('div','connection-row');row.append(el('strong','',item.name),el('span','connection-time',item.at));list.append(row)})}
  else list.append(el('span','hint','No successful connections found in retained logs.'));
  document.getElementById('connectionSource').textContent=p.source+' · historical activity, not a live online-player count.';
+ var online=document.getElementById('onlinePlayers');online.textContent='';
+ if(live.players&&live.players.length){live.players.forEach(function(player){var row=el('div','online-player');row.append(el('strong','',player.name||'Unknown'),el('span','online-ping',(player.ping_ms===null?'—':player.ping_ms+' ms')));online.append(row)})}
+ else online.append(el('span','hint',live.available?(live.count===0?'No players connected.':'Player list unavailable.'):'RCon unavailable; check server config and local BattlEye listener.'));
+ document.getElementById('rconDetail').textContent=live.detail||'';
+}
+function renderMetricChart(svgId,valueId,history,key,color,suffix,decimals){
+ var svg=document.getElementById(svgId),value=document.getElementById(valueId),ns='http://www.w3.org/2000/svg';
+ svg.textContent='';svg.setAttribute('viewBox','0 0 600 180');svg.setAttribute('preserveAspectRatio','none');
+ var rows=history.map(function(p){return {t:p.time,v:p[key]===null||p[key]===undefined?NaN:Number(p[key])}}).filter(function(p){return Number.isFinite(p.v)}).slice(-240);
+ var last=rows.length?rows[rows.length-1].v:null;
+ value.textContent=last===null?'—':last.toFixed(decimals)+suffix;
+ if(!rows.length){var empty=el('div','chart-empty','Waiting for telemetry samples…');svg.replaceWith(empty);empty.id=svgId;return}
+ if(svg.tagName.toLowerCase()!=='svg'){var replacement=document.createElementNS(ns,'svg');replacement.id=svgId;replacement.classList.add('chart-svg');replacement.setAttribute('role','img');replacement.setAttribute('preserveAspectRatio','none');svg.replaceWith(replacement);svg=replacement}
+ var max=Math.max(1,...rows.map(function(p){return p.v})),left=42,right=590,top=14,bottom=145;
+ [0,.5,1].forEach(function(frac){var y=bottom-(bottom-top)*frac,line=document.createElementNS(ns,'line');line.setAttribute('x1',left);line.setAttribute('x2',right);line.setAttribute('y1',y);line.setAttribute('y2',y);line.setAttribute('class','chart-grid');svg.append(line);
+  var label=document.createElementNS(ns,'text');label.setAttribute('x',left-8);label.setAttribute('y',y+3);label.setAttribute('text-anchor','end');label.setAttribute('class','chart-label');label.textContent=(max*frac).toFixed(decimals);svg.append(label)});
+ var coords=rows.map(function(p,i){return {x:left+(right-left)*(rows.length<2?1:i/(rows.length-1)),y:bottom-(bottom-top)*p.v/max,p:p}});
+ var d=coords.map(function(p,i){return (i?'L':'M')+p.x.toFixed(1)+' '+p.y.toFixed(1)}).join(' '),area=d+' L '+coords[coords.length-1].x+' '+bottom+' L '+coords[0].x+' '+bottom+' Z';
+ var fill=document.createElementNS(ns,'path');fill.setAttribute('d',area);fill.setAttribute('fill',color);fill.setAttribute('class','chart-area');svg.append(fill);
+ var line=document.createElementNS(ns,'path');line.setAttribute('d',d);line.setAttribute('stroke',color);line.setAttribute('class','chart-line');svg.append(line);
+ var dot=document.createElementNS(ns,'circle'),point=coords[coords.length-1];dot.setAttribute('cx',point.x);dot.setAttribute('cy',point.y);dot.setAttribute('r',4);dot.setAttribute('fill',color);dot.setAttribute('class','chart-dot');svg.append(dot);
+ var firstLabel=document.createElementNS(ns,'text');firstLabel.setAttribute('x',left);firstLabel.setAttribute('y',169);firstLabel.setAttribute('class','chart-label');firstLabel.textContent=rows[0].t||'';svg.append(firstLabel);
+ var lastLabel=document.createElementNS(ns,'text');lastLabel.setAttribute('x',right);lastLabel.setAttribute('y',169);lastLabel.setAttribute('text-anchor','end');lastLabel.setAttribute('class','chart-label');lastLabel.textContent=rows[rows.length-1].t||'';svg.append(lastLabel);
 }
 function syncAvailableModSelections(){
  if(!serverStatusSnapshot||modSelectionsDirty)return;
