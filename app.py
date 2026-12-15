@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Small LAN-only DayZ control panel; Python standard library only."""
-import json, os, re, shutil, subprocess, threading
+import json, mimetypes, os, re, shutil, subprocess, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
@@ -123,9 +123,49 @@ def missions():
         out.append({'name':p.name,'installed':installed})
     return out
 def mods(): return sorted(p.name for p in SERVER.iterdir() if p.name.startswith('@') and (p.is_dir() or p.is_symlink()))
+def _extract_flag(line, flag):
+    q = re.search(r'"'+re.escape(flag)+r'=([^"]*)"', line)
+    if q: return q.group(1)
+    u = re.search(re.escape(flag)+r'=(\S+)', line)
+    return u.group(1) if u else ''
+def server_status():
+    unit = Path('~/.config/systemd/user/dayz-server.service')
+    line_match = re.search(r'^ExecStart=.*$', unit.read_text(), re.M) if unit.exists() else None
+    exec_line = line_match.group(0) if line_match else ''
+    client = [x for x in _extract_flag(exec_line, '-mod').split(';') if x]
+    server_only = [x for x in _extract_flag(exec_line, '-serverMod').split(';') if x]
+    try:
+        out = subprocess.run(['systemctl','--user','show','dayz-server.service','-p','ActiveState','-p','SubState','-p','MainPID'],
+                              capture_output=True, text=True, check=True).stdout
+        props = dict(l.split('=',1) for l in out.strip().splitlines() if '=' in l)
+    except Exception:
+        props = {}
+    return {
+        'state': props.get('ActiveState','unknown'),
+        'substate': props.get('SubState','unknown'),
+        'online': props.get('ActiveState') == 'active' and props.get('SubState') == 'running',
+        'pid': props.get('MainPID','0'),
+        'map': current_map(),
+        'mods_client': client,
+        'mods_server': server_only,
+    }
 def current_map():
     m=re.search(r'template\s*=\s*"([^"]+)"', (SERVER/'serverDZ.cfg').read_text())
     return m.group(1) if m else ''
+def _mod_flag(name, values):
+    # Always emit a quoted "flag=value" token so mod names containing spaces
+    # (e.g. "@ZomBerry Admin Tools") survive as ONE argv entry. Bug history:
+    # an earlier unquoted version split such names apart at the space,
+    # corrupting the live unit file - fixed 2026-12-15, do not regress.
+    if not values: return ''
+    return ' "'+name+'='+';'.join(values)+'"'
+def _strip_existing_flag(exec_line, name):
+    # Strip BOTH the quoted form ("name=...") and a bare unquoted form
+    # (name=nonwhitespace) - earlier code only handled the unquoted form
+    # and silently failed to remove quoted segments it had itself written.
+    exec_line = re.sub(r'\s+"'+re.escape(name)+r'=[^"]*"', '', exec_line)
+    exec_line = re.sub(r'\s+'+re.escape(name)+r'=\S+', '', exec_line)
+    return exec_line
 def apply_server(data):
     m=data.get('map'); available={x['name'] for x in missions()}
     if m not in available: raise ValueError('Unknown mission')
@@ -139,13 +179,13 @@ def apply_server(data):
     if not re.search(r'(template\s*=\s*")[^"]+("\s*;)',txt): raise ValueError('Could not find template line')
     new=re.sub(r'(template\s*=\s*")[^"]+("\s*;)',lambda x:x.group(1)+m+x.group(2),txt,count=1)
     unit=Path('~/.config/systemd/user/dayz-server.service'); utxt=unit.read_text()
-    def flag(s): return ' -mod='+ ';'.join(s) if s else ''
     line=re.search(r'^ExecStart=.*$',utxt,re.M)
     if not line: raise ValueError('Missing ExecStart')
     exec_line=line.group(0)
-    exec_line=re.sub(r'\s+-mod=\S+','',exec_line); exec_line=re.sub(r'\s+-serverMod=\S+','',exec_line)
-    exec_line += flag(client)
-    if server: exec_line += ' -serverMod='+';'.join(server)
+    exec_line=_strip_existing_flag(exec_line,'-mod')
+    exec_line=_strip_existing_flag(exec_line,'-serverMod')
+    exec_line += _mod_flag('-mod', client)
+    exec_line += _mod_flag('-serverMod', server)
     newunit=utxt[:line.start()]+exec_line+utxt[line.end():]
     if not cfg.with_suffix('.cfg.bak').exists(): shutil.copy2(cfg,cfg.with_suffix('.cfg.bak'))
     if not unit.with_suffix('.service.bak').exists(): shutil.copy2(unit,unit.with_suffix('.service.bak'))
@@ -161,7 +201,15 @@ class Handler(BaseHTTPRequestHandler):
             data=(ROOT/'static/index.html').read_bytes(); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
         elif path=='/api/loadouts': self.respond({'config':load_config()})
         elif path=='/api/meta': self.respond({'items':sorted(item_classnames()),'categories':item_categories(),'maps':missions(),'mods':mods(),'map':current_map()})
-        else: self.respond({'error':'not found'},404)
+        elif path=='/api/status': self.respond(server_status())
+        else:
+            static_root=(ROOT/'static').resolve()
+            candidate=(static_root/path.lstrip('/')).resolve()
+            if candidate.is_file() and static_root in candidate.parents:
+                ctype=mimetypes.guess_type(str(candidate))[0] or 'application/octet-stream'
+                data=candidate.read_bytes(); self.send_response(200); self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
+            else:
+                self.respond({'error':'not found'},404)
     def do_POST(self):
         try:
             data=json.loads(self.rfile.read(int(self.headers.get('Content-Length','0'))))
