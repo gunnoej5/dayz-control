@@ -20,7 +20,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now dayz-control.service
 ```
 
-The UI changes restart `dayz-server.service`. The map picker lists mission folders and disables maps without a corresponding `addons/worlds_<suffix>*.pbo`. Mods are limited to existing `@`-prefixed directories/symlinks and selecting unused/client `-mod`/server-only `-serverMod`; no Workshop install/download capability is present.
+The UI changes restart `dayz-server.service`. The map picker lists mission folders and marks a map installed if its terrain is found either in the shared `addons/` folder (older maps: Chernarus, Livonia) **or** in its own top-level `<suffix>/addons/` folder (newer DLC maps: Sakhal, Nasdara, shipped exactly like a Workshop mod, just without an `@` prefix). When such a map is selected, its terrain folder is automatically added to `-mod=` on apply — this is required infrastructure, not an optional admin choice, and is not exposed as a toggle. Separately, existing `@`-prefixed directories/symlinks can be selected as unused/client `-mod`/server-only `-serverMod`; no Workshop install/download capability is present.
 
 ## Loadout model
 
@@ -49,3 +49,9 @@ Dec 15 08:58:31 ... DayZServer[575115]: Mission read.
 The `08:56:06` boot loaded the temporary Apple test and is the empirical `GetIdentity()`/generated-script compile proof. The `08:56:49` and `08:57:43` boots are respectively Livonia (`dayzOffline.enoch`) and restored Chernarus (`dayzOffline.chernarusplus`); both printed `Mission read.`. The final `08:58:31` boot is Chernarus with the test item removed. Targeted journal inspection found no script compile/parse error in these boots. Normal vanilla asset warnings and unrelated legacy preset/world warnings may still appear.
 
 Final verified server state: `dayz-server.service` active, `NRestarts=0`, `serverDZ.cfg` template is `dayzOffline.chernarusplus`, and `config/loadout.json` has empty default and player item lists.
+
+## Sakhal and Nasdara (2026-12-15, follow-up)
+
+Initial terrain detection only checked the shared `addons/` folder and incorrectly reported Sakhal and Nasdara as "terrain not installed" even though the owning Steam account (`server-instance`) does own both Frostline and Badlands DLC. The actual cause: both ship as self-contained top-level folders (`sakhal/addons/*.pbo`, `nasdara/addons/*.pbo`) structured like Workshop mods, not merged into the shared `addons/` folder the way Chernarus/Livonia are. They need `-mod=sakhal` / `-mod=nasdara` respectively to actually load — confirmed by switching the live server to each map with that flag added, both reaching `Mission read.` with zero restarts and no script errors (Sakhal: `09:22:13`, PID 623799; Nasdara: `09:23:49`, PID 628463), then restoring to Chernarus (`09:24:37`, clean). `app.py`'s `terrain_mod_folder()` now detects this pattern automatically and `apply_server()` adds the terrain folder to `-mod=` without the admin needing to configure it manually.
+
+Bohemia's own `DayZ-Central-Economy` reference repo lists `dayzOffline.nasdara` and `dayzOffline.sakhal` as full first-class mission folders (complete with seasonal-event variants), corroborating that these are officially supported maps, not beta/experimental content.

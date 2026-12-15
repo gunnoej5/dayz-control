@@ -59,12 +59,23 @@ def apply_loadout(cfg):
     if not mission.with_suffix('.c.bak').exists(): shutil.copy2(mission,mission.with_suffix('.c.bak'))
     mission.write_text(src)
     subprocess.run(['systemctl','--user','restart','dayz-server.service'],check=True)
+def terrain_mod_folder(suffix):
+    # Newer DLC terrain (e.g. Sakhal, Nasdara) ships as its own top-level
+    # folder with its own addons/ subfolder, structured exactly like a
+    # Workshop mod (just without an @ prefix). Older terrain (Chernarus,
+    # Livonia) is merged straight into the shared addons/ folder instead.
+    # Empirically verified on this host 2026-12-15: both map families need
+    # this folder passed via -mod= for the mission to actually load.
+    d = SERVER / suffix
+    if (d / 'addons').is_dir() and any(d.glob('addons/worlds_'+suffix+'*.pbo')):
+        return suffix
+    return None
 def missions():
     out=[]
     for p in sorted(MISSION_ROOT.glob('dayzOffline.*')):
         if not p.is_dir(): continue
         suffix=p.name.split('.',1)[1]
-        installed=any(SERVER.glob('addons/worlds_'+suffix+'*.pbo'))
+        installed=any(SERVER.glob('addons/worlds_'+suffix+'*.pbo')) or terrain_mod_folder(suffix) is not None
         out.append({'name':p.name,'installed':installed})
     return out
 def mods(): return sorted(p.name for p in SERVER.iterdir() if p.name.startswith('@') and (p.is_dir() or p.is_symlink()))
@@ -78,6 +89,8 @@ def apply_server(data):
     avail=set(mods()); selections=data.get('mods',{})
     if set(selections)-avail: raise ValueError('A selected mod is no longer available')
     client=[x for x in avail if selections.get(x)=='client']; server=[x for x in avail if selections.get(x)=='server']
+    terrain=terrain_mod_folder(m.split('.',1)[1])
+    if terrain and terrain not in client: client=[terrain]+client  # required infra, not an optional admin choice
     cfg=SERVER/'serverDZ.cfg'; txt=cfg.read_text()
     if not re.search(r'(template\s*=\s*")[^"]+("\s*;)',txt): raise ValueError('Could not find template line')
     new=re.sub(r'(template\s*=\s*")[^"]+("\s*;)',lambda x:x.group(1)+m+x.group(2),txt,count=1)
