@@ -33,8 +33,10 @@ section{display:none}section.active{display:block}.card{background:linear-gradie
 .status-bar b{color:var(--ink)}.mod-chip{background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:12px}
 .map-showcase{display:grid;grid-template-columns:minmax(220px,320px) minmax(0,1fr);gap:26px;align-items:center;background:linear-gradient(135deg,#17231edb,#111a16eb)}
 .map-gallery{min-width:0}.map-gallery-main{display:block;width:100%;aspect-ratio:1;object-fit:contain;background:#eef0ec;border:1px solid #ffffff26;border-radius:9px;transition:opacity .18s ease}
+.map-gallery-main.landscape{aspect-ratio:16/9}
 .map-thumbs{display:flex;gap:8px;justify-content:center;margin-top:10px}.map-thumb{width:54px;height:54px;padding:2px;flex:0 0 auto;background:#e9ece8;border:1px solid var(--line);border-radius:6px;overflow:hidden;opacity:.68;transition:opacity .15s,border-color .15s,transform .15s}.map-thumb img{width:100%;height:100%;object-fit:cover;display:block}.map-thumb:hover,.map-thumb:focus-visible,.map-thumb[aria-pressed="true"]{opacity:1;border-color:var(--accent);transform:translateY(-2px)}
 .map-copy .eyebrow{font-size:11px;letter-spacing:.15em;color:var(--accent);font-weight:700}.map-copy h2{font-size:25px;margin:7px 0 12px}.map-copy p{color:#c0cec3;line-height:1.65;max-width:58ch}.map-source{display:inline-flex;margin-top:8px;color:var(--accent);font-size:13px;text-decoration:none;border-bottom:1px solid #b5d79b66;padding-bottom:3px}.map-source:hover{border-color:var(--accent)}
+#runningMods{display:flex;flex-wrap:wrap;gap:8px}.running-mod-chip{display:inline-flex;align-items:center;gap:7px;background:#14231a;border:1px solid #45614a;border-radius:999px;padding:6px 11px;color:var(--ink);font-size:13px}.running-mod-chip small{font-size:10px;color:var(--accent);text-transform:uppercase;letter-spacing:.06em}.mod-empty{color:var(--muted);font-size:13px}
 @media(max-width:720px){header,main{padding:15px}header{min-height:148px;align-items:flex-end;justify-content:center;padding-top:74px;gap:12px}.logo-watermark{left:50%;top:10px;transform:translateX(-50%);height:56px;width:150px}h1{top:74px;font-size:20px}nav{width:100%;justify-content:center}nav button{flex:1;max-width:180px}.categories{grid-template-columns:1fr}.item-name{min-width:100%}.nested{margin-left:8px;padding-left:8px}}
 @media(max-width:620px){.map-showcase{grid-template-columns:1fr;gap:18px}.map-gallery{width:min(100%,320px);margin:auto}.map-copy h2{font-size:21px}}
 </style>
@@ -52,15 +54,16 @@ section{display:none}section.active{display:block}.card{background:linear-gradie
 <section id="server">
 <div class="card"><h2>Map</h2><select id="map"></select><p id="mapHint" class="hint"></p></div>
 <div class="card map-showcase">
- <div class="map-gallery"><img class="map-gallery-main" id="mapGalleryMain" src="/sakhal-frontcover.jpg" alt="DayZ Frostline Sakhal printed topographic map"><div class="map-thumbs" id="mapThumbs" aria-label="Sakhal map gallery"></div></div>
- <div class="map-copy"><div class="eyebrow">DAYZ FROSTLINE</div><h2>SAKHAL — THE FROZEN FRONTIER</h2><p>Explore the full Sakhal region on the official Frostline topographic map. Frozen forests, snowy terrain, ghostly outposts, and a harsh coastline make this one of DayZ’s toughest places to survive.</p><p>Hover over a gallery image to preview it. The official map is printed at 1:28,000 scale.</p><a class="map-source" href="https://store.bistudio.com/products/dayz-frostline-sakhal-printed-map" target="_blank" rel="noopener noreferrer">View the official Sakhal map ↗</a></div>
+ <div class="map-gallery"><img class="map-gallery-main" id="mapGalleryMain" src="/sakhal-frontcover.jpg" alt="Selected DayZ terrain"><div class="map-thumbs" id="mapThumbs" aria-label="Selected map image gallery"></div></div>
+ <div class="map-copy"><div class="eyebrow" id="mapEyebrow"></div><h2 id="mapTitle"></h2><p id="mapDescription"></p><p id="mapDetails"></p><a class="map-source" id="mapSource" target="_blank" rel="noopener noreferrer"></a></div>
 </div>
-<div class="card"><h2>Installed mods</h2><p class="hint">Only existing @-folders/symlinks are listed. No Workshop downloader.</p><div id="mods"></div></div>
+<div class="card"><h2>Running Mods</h2><p class="hint">Client/server flags from the current launch config. If the server is offline, these are the mods configured for its next launch.</p><div id="runningMods"><span class="mod-empty">Checking server status…</span></div></div>
+<div class="card"><h2>Available Mods</h2><p class="hint">Installed @-folders/symlinks you can assign. Choices initialize from the running server flags.</p><div id="mods"></div></div>
 <button id="applyServer">Apply &amp; Restart</button><p id="serverStatus" class="status"></p>
 </section>
 </main>
 <script>
-var meta={},config={};
+var meta={},config={},serverStatusSnapshot=null,modSelectionsDirty=false;
 var categoryOrder=['Weapons','Food','Clothing','Containers','Tools','Explosives','Other'];
 var categoryIcons={Weapons:'⚔️',Food:'🍗',Clothing:'👕',Containers:'🎒',Tools:'🔧',Explosives:'✴️',Other:'📦'};
 async function api(path,opts){var r=await fetch(path,opts);var j=await r.json();if(!r.ok)throw Error(j.error||r.statusText);return j}
@@ -145,24 +148,41 @@ async function saveLoadouts(){
 async function saveServer(){
  try{var mods={};document.querySelectorAll('[data-mod]').forEach(function(x){mods[x.dataset.mod]=x.value});
  await api('/api/server',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({map:document.getElementById('map').value,mods:mods})});
- document.getElementById('serverStatus').textContent='Applied and restarted.'
+ document.getElementById('serverStatus').textContent='Applied and restarted.';modSelectionsDirty=false;await refreshStatus()
  }catch(e){document.getElementById('serverStatus').textContent=e.message}
 }
-var sakhalGallery=[
- {src:'/sakhal-frontcover.jpg',alt:'Sakhal map cover — snowy mountain and coast'},
- {src:'/sakhal-gallery-01.jpg',alt:'Official DayZ Frostline Sakhal map detail 1'},
- {src:'/sakhal-gallery-03.jpg',alt:'Official DayZ Frostline Sakhal map detail 2'},
- {src:'/sakhal-gallery-02.jpg',alt:'Official DayZ Frostline Sakhal map detail 3'},
- {src:'/sakhal-gallery-04.jpg',alt:'Official DayZ Frostline Sakhal map detail 4'}
-];
+var mapShowcases={
+ 'dayzOffline.chernarusplus':{eyebrow:'CHERNARUS',title:'CHERNARUS — THE NORTHERN PROVINCE',description:'Explore DayZ’s iconic northern province: broad forests, rolling valleys, coastal towns, and abandoned military sites.',details:'Official 2025 topographic map · 1:28,000 scale.',source:'https://store.bistudio.com/products/dayz-chernarus-printed-map-2025-edition',sourceText:'View the official Chernarus map ↗',images:[{src:'/chernarus-map.jpg',alt:'Official Chernarus 2025 printed map cover'}]},
+ 'dayzOffline.enoch':{eyebrow:'LIVONIA',title:'LIVONIA — THE GREEN FRONTIER',description:'A lush, unforgiving southern landscape of dense forests, wetlands, rivers, and fractured settlements.',details:'Official topographic map · 1:25,000 scale.',source:'https://store.bistudio.com/products/dayz-livonia-printed-map',sourceText:'View the official Livonia map ↗',images:[{src:'/livonia-map.jpg',alt:'Official Livonia printed map cover'}]},
+ 'dayzOffline.nasdara':{eyebrow:'DAYZ BADLANDS',title:'NASDARA — THE ARID FRONTIER',description:'The Badlands terrain spans jagged mountains and arid plains, with abandoned oil fields, evacuation zones, and crumbling military bases.',details:'A dry spring brings heat exposure and sandstorms; water is scarce.',source:'https://dayz.com/article/general/dayz-badlands-out-now',sourceText:'Explore the official Badlands overview ↗',images:[{src:'/nasdara-badlands.jpg',alt:'Official DayZ Badlands and Nasdara expansion artwork'}]},
+ 'dayzOffline.sakhal':{eyebrow:'DAYZ FROSTLINE',title:'SAKHAL — THE FROZEN FRONTIER',description:'Explore the full Sakhal region on the official Frostline topographic map. Frozen forests, snowy terrain, ghostly outposts, and a harsh coastline make this one of DayZ’s toughest places to survive.',details:'Official printed map · 1:28,000 scale.',source:'https://store.bistudio.com/products/dayz-frostline-sakhal-printed-map',sourceText:'View the official Sakhal map ↗',images:[
+  {src:'/sakhal-frontcover.jpg',alt:'Sakhal map cover — snowy mountain and coast'},
+  {src:'/sakhal-gallery-01.jpg',alt:'Official DayZ Frostline Sakhal map detail 1'},
+  {src:'/sakhal-gallery-03.jpg',alt:'Official DayZ Frostline Sakhal map detail 2'},
+  {src:'/sakhal-gallery-02.jpg',alt:'Official DayZ Frostline Sakhal map detail 3'},
+  {src:'/sakhal-gallery-04.jpg',alt:'Official DayZ Frostline Sakhal map detail 4'}
+ ]}
+};
 function selectMapGallery(index){
- var item=sakhalGallery[index],main=document.getElementById('mapGalleryMain');if(!item||!main)return;
+ var selected=mapShowcases[document.getElementById('map').value],item=selected&&selected.images[index],main=document.getElementById('mapGalleryMain');if(!item||!main)return;
  main.style.opacity='.35';main.onload=function(){main.style.opacity='1'};main.src=item.src;main.alt=item.alt;
  document.querySelectorAll('.map-thumb').forEach(function(b,i){b.setAttribute('aria-pressed',i===index?'true':'false')});
 }
-function renderMapGallery(){
- var host=document.getElementById('mapThumbs');if(!host)return;
- sakhalGallery.forEach(function(item,index){var b=el('button','map-thumb');b.type='button';b.setAttribute('aria-label','Preview: '+item.alt);b.setAttribute('aria-pressed',index===0?'true':'false');var img=el('img');img.src=item.src;img.alt='';b.append(img);b.onmouseenter=function(){selectMapGallery(index)};b.onfocus=function(){selectMapGallery(index)};b.onclick=function(){selectMapGallery(index)};host.append(b)});
+function renderMapShowcase(mapName){
+ var data=mapShowcases[mapName];if(!data)return;
+ document.getElementById('mapEyebrow').textContent=data.eyebrow;
+ document.getElementById('mapTitle').textContent=data.title;
+ document.getElementById('mapDescription').textContent=data.description;
+ document.getElementById('mapDetails').textContent=data.details;
+ var link=document.getElementById('mapSource');link.href=data.source;link.textContent=data.sourceText;
+ var main=document.getElementById('mapGalleryMain');main.classList.toggle('landscape',mapName==='dayzOffline.nasdara');main.style.opacity='.35';main.onload=function(){main.style.opacity='1'};main.src=data.images[0].src;main.alt=data.images[0].alt;
+ var host=document.getElementById('mapThumbs');host.innerHTML='';host.hidden=data.images.length<2;
+ data.images.forEach(function(item,index){var b=el('button','map-thumb');b.type='button';b.setAttribute('aria-label','Preview: '+item.alt);b.setAttribute('aria-pressed',index===0?'true':'false');var img=el('img');img.src=item.src;img.alt='';b.append(img);b.onmouseenter=function(){selectMapGallery(index)};b.onfocus=function(){selectMapGallery(index)};b.onclick=function(){selectMapGallery(index)};host.append(b)});
+}
+function updateMapSelection(){
+ var ms=document.getElementById('map'),selected=meta.maps.find(function(x){return x.name===ms.value});
+ document.getElementById('mapHint').textContent=selected&&selected.installed?'Terrain installed.':'Terrain not installed.';
+ renderMapShowcase(ms.value)
 }
 document.querySelectorAll('.tab').forEach(function(b){b.onclick=function(){document.querySelectorAll('.tab,section').forEach(function(x){x.classList.remove('active')});b.classList.add('active');document.getElementById(b.dataset.tab).classList.add('active')}});
 document.getElementById('addPlayer').onclick=addPlayer;document.getElementById('applyLoadouts').onclick=saveLoadouts;document.getElementById('applyServer').onclick=saveServer;
@@ -170,26 +190,40 @@ async function refreshStatus(){
  try{
   var s=await api('/api/status');
   var dot=document.getElementById('statusDot'),text=document.getElementById('statusText'),mods=document.getElementById('statusMods');
+  serverStatusSnapshot=s;
   dot.className='dot '+(s.online?'on':'off');
   text.textContent='Server: '+(s.online?'ONLINE':'OFFLINE')+' ('+s.map+')';
-  var chips=s.mods_client.map(function(m){return '<span class="mod-chip">'+m+'</span>'}).concat(s.mods_server.map(function(m){return '<span class="mod-chip">'+m+' (server-only)</span>'}));
-  mods.innerHTML=chips.length?chips.join(' '):'<span class="hint">No mods configured</span>';
+  var allMods=s.mods_client.map(function(m){return {name:m,scope:'Client'}}).concat(s.mods_server.map(function(m){return {name:m,scope:'Server'}}));
+  mods.textContent='';allMods.forEach(function(m){mods.append(el('span','mod-chip',m.name+(m.scope==='Server'?' (server-only)':'')))});
+  if(!allMods.length)mods.append(el('span','hint','No mods configured'));
+  var running=document.getElementById('runningMods');running.textContent='';
+  allMods.forEach(function(m){var chip=el('span','running-mod-chip'),name=el('span','',m.name),scope=el('small','',m.scope);chip.append(name,scope);running.append(chip)});
+  if(!allMods.length)running.append(el('span','mod-empty','No mods configured on the current launch flags.'));
+  syncAvailableModSelections();
  }catch(e){
   document.getElementById('statusDot').className='dot off';document.getElementById('statusText').textContent='Server: UNKNOWN ('+e.message+')';
  }
 }
+function syncAvailableModSelections(){
+ if(!serverStatusSnapshot||modSelectionsDirty)return;
+ document.querySelectorAll('[data-mod]').forEach(function(select){
+  if(serverStatusSnapshot.mods_client.indexOf(select.dataset.mod)>=0)select.value='client';
+  else if(serverStatusSnapshot.mods_server.indexOf(select.dataset.mod)>=0)select.value='server';
+  else select.value='unused';
+ });
+}
 refreshStatus();setInterval(refreshStatus,10000);
 (async function(){
  try{
-  renderMapGallery();
   meta=await api('/api/meta');config=(await api('/api/loadouts')).config;
   mountLoadout('defaultPicker','defaultItems',config.default.items,false);renderPlayers();
   var ms=document.getElementById('map');meta.maps.forEach(function(m){var o=el('option','',m.name+(m.installed?'':' — terrain not installed'));o.value=m.name;o.disabled=!m.installed;ms.append(o)});
-  ms.value=meta.map;ms.onchange=function(){document.getElementById('mapHint').textContent=meta.maps.find(function(x){return x.name===ms.value})?.installed?'Terrain installed.':'Terrain not installed.'};
+  ms.value=meta.map;ms.onchange=updateMapSelection;updateMapSelection();
   var md=document.getElementById('mods');if(!meta.mods.length)md.append(el('p','hint','No @-prefixed mod folders or symlinks found.'));
   meta.mods.forEach(function(m){var d=el('div','row'),label=el('label','',m),select=el('select');select.dataset.mod=m;
-   [['unused','Unused'],['client','Client mod (-mod)'],['server','Server-only mod (-serverMod)']].forEach(function(v){var o=el('option','',v[1]);o.value=v[0];select.append(o)});d.append(label,select);md.append(d)
+   [['unused','Unused'],['client','Client mod (-mod)'],['server','Server-only mod (-serverMod)']].forEach(function(v){var o=el('option','',v[1]);o.value=v[0];select.append(o)});select.onchange=function(){modSelectionsDirty=true};d.append(label,select);md.append(d)
   });
+  syncAvailableModSelections();
  }catch(e){document.body.append(el('p','status','Load error: '+e.message))}
 })();
 </script>
