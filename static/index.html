@@ -10,7 +10,7 @@
 body{margin:0;background-color:var(--bg);background-image:radial-gradient(ellipse at 50% -30%,#25392b44 0,#10171355 72%),linear-gradient(180deg,#10171355 0%,#10171377 58%,#101713c4 100%),url('/banner.png');background-size:auto,auto,cover;background-position:center,center,center 25%;background-attachment:fixed,fixed,fixed;background-repeat:no-repeat;color:var(--ink);font:15px system-ui,sans-serif;min-height:100vh}
 header,main,.status-bar-inner{max-width:1100px;margin:auto;padding:22px}
 header{display:flex;align-items:center;justify-content:flex-end;gap:20px;border-bottom:1px solid var(--line);position:relative;min-height:104px}
-.logo-watermark{position:absolute;left:22px;right:auto;top:50%;transform:translateY(-50%);height:66px;width:180px;object-fit:contain;opacity:.94;pointer-events:none;filter:drop-shadow(0 2px 5px #000a)}
+.home-logo-link{position:absolute;left:22px;top:50%;transform:translateY(-50%);z-index:2;display:block;width:180px;height:66px}.logo-watermark{display:block;width:100%;height:100%;object-fit:contain;opacity:.94;filter:drop-shadow(0 2px 5px #000a)}.home-logo-link:focus-visible{outline:2px solid var(--accent);outline-offset:4px;border-radius:4px}
 h1{position:absolute;left:50%;transform:translateX(-50%);font-size:24px;margin:0;letter-spacing:.02em;text-align:center;white-space:nowrap;text-shadow:0 2px 8px #000}nav{display:flex;gap:8px;position:relative;z-index:1}
 button,select,input{font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:9px}
 button{cursor:pointer;transition:border-color .15s,background .15s,transform .15s}button:hover,.active{border-color:var(--accent);color:var(--accent)}button:hover{background:#293a2e}
@@ -43,12 +43,12 @@ section{display:none}section.active{display:block}.card{background:linear-gradie
 @media(max-width:1100px){.home-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:800px){.home-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:620px){.home-columns{grid-template-columns:1fr}.home-value{font-size:23px}}
-@media(max-width:720px){header,main{padding:15px}header{min-height:148px;align-items:flex-end;justify-content:center;padding-top:74px;gap:12px}.logo-watermark{left:50%;top:10px;transform:translateX(-50%);height:56px;width:150px}h1{top:74px;font-size:20px}nav{width:100%;justify-content:center}nav button{flex:1;max-width:180px}.categories{grid-template-columns:1fr}.item-name{min-width:100%}.nested{margin-left:8px;padding-left:8px}}
+@media(max-width:720px){header,main{padding:15px}header{min-height:148px;align-items:flex-end;justify-content:center;padding-top:74px;gap:12px}.home-logo-link{left:50%;top:10px;transform:translateX(-50%);width:150px;height:56px}h1{top:74px;font-size:20px}nav{width:100%;justify-content:center}nav button{flex:1;max-width:180px}.categories{grid-template-columns:1fr}.item-name{min-width:100%}.nested{margin-left:8px;padding-left:8px}}
 @media(max-width:620px){.map-showcase{grid-template-columns:1fr;gap:18px}.map-gallery{width:min(100%,320px);margin:auto}.map-copy h2{font-size:21px}}
 </style>
 </head>
 <body>
-<header><img class="logo-watermark" src="/dayz-logo-white.png" alt="DayZ logo"><h1>DayZ Control</h1><nav><button class="tab active" data-tab="home">Home</button><button class="tab" data-tab="loadouts">Loadouts</button><button class="tab" data-tab="server">Mods &amp; Map</button></nav></header>
+<header><a class="home-logo-link" id="homeLogo" href="#home" aria-label="Go to DayZ Control Home"><img class="logo-watermark" src="/dayz-logo-white.png" alt="DayZ"></a><h1>DayZ Control</h1><nav><button class="tab active" data-tab="home">Home</button><button class="tab" data-tab="loadouts">Loadouts</button><button class="tab" data-tab="server">Mods &amp; Map</button></nav></header>
 <div class="status-bar" id="statusBar"><div class="status-bar-inner"><span class="dot" id="statusDot"></span><b id="statusText">Checking…</b><span id="statusMods"></span></div></div>
 <main>
 <section id="home" class="active">
@@ -64,8 +64,9 @@ section{display:none}section.active{display:block}.card{background:linear-gradie
   <div class="card home-chart"><div class="chart-heading"><h2>Players online</h2><strong class="chart-value" id="playerChartValue">—</strong></div><svg class="chart-svg" id="playerChart" role="img" aria-label="Players online over time"></svg><p class="hint">Rolling 6-hour view · history builds as samples arrive</p></div>
   <div class="card home-chart"><div class="chart-heading"><h2>Average player ping</h2><strong class="chart-value" id="pingChartValue">—</strong></div><svg class="chart-svg" id="pingChart" role="img" aria-label="Average player ping over time"></svg><p class="hint">Milliseconds · live RCon samples</p></div>
   <div class="card home-chart"><div class="chart-heading"><h2>Server FPS</h2><strong class="chart-value" id="fpsChartValue">—</strong></div><svg class="chart-svg" id="fpsChart" role="img" aria-label="Average server FPS over time"></svg><p class="hint">DayZ built-in periodic average</p></div>
-  <div class="card home-chart"><div class="chart-heading"><h2>Process CPU</h2><strong class="chart-value" id="cpuChartValue">—</strong></div><svg class="chart-svg" id="cpuChart" role="img" aria-label="DayZ server process CPU over time"></svg><p class="hint">Linux process average · not whole-host CPU</p></div>
+  <div class="card home-chart"><div class="chart-heading"><h2>Process CPU</h2><strong class="chart-value" id="cpuChartValue">—</strong></div><svg class="chart-svg" id="cpuChart" role="img" aria-label="DayZ server CPU as percent of total host capacity"></svg><p class="hint">Percent of total logical-CPU capacity · 0–100%</p></div>
   <div class="card home-chart"><div class="chart-heading"><h2>Server memory</h2><strong class="chart-value" id="memoryChartValue">—</strong></div><svg class="chart-svg" id="memoryChart" role="img" aria-label="DayZ server process memory over time"></svg><p class="hint">DayZ built-in memory telemetry · Linux RSS fallback</p></div>
+  <div class="card home-chart"><div class="chart-heading"><h2>Connects per day</h2><strong class="chart-value" id="connectsChartValue">—</strong></div><svg class="chart-svg" id="connectsChart" role="img" aria-label="Successful player connections per day over the last 14 days"></svg><p class="hint">Successful connects · last 14 days of retained RPT logs</p></div>
  </div>
  <div class="home-columns">
   <div class="card"><h2>Running Mods</h2><p class="hint">Current launch flags, refreshed every 10 seconds.</p><div class="home-mods" id="homeMods"><span class="hint">Loading…</span></div></div>
@@ -74,7 +75,7 @@ section{display:none}section.active{display:block}.card{background:linear-gradie
    <div class="home-fact"><span>Host local time</span><strong id="hostTime">—</strong></div>
    <div class="home-fact"><span>Day / night acceleration</span><strong id="clockRate">—</strong></div>
    <div class="home-fact"><span>DayZ average server FPS</span><strong id="serverFps">—</strong></div>
-   <div class="home-fact"><span>Server process CPU (average)</span><strong id="serverCpu">—</strong></div>
+   <div class="home-fact"><span>Server process CPU (% host capacity)</span><strong id="serverCpu">—</strong></div>
    <div class="home-fact"><span>Server process memory</span><strong id="serverMemory">—</strong></div>
   </div><p class="hint">Clock rates are configured values. Server FPS comes from DayZ’s periodic log telemetry.</p></div>
  </div>
@@ -245,7 +246,9 @@ function updateMapSelection(){
  document.getElementById('mapHint').textContent=selected&&selected.installed?'Terrain installed.':'Terrain not installed.';
  renderMapShowcase(ms.value)
 }
-document.querySelectorAll('.tab').forEach(function(b){b.onclick=function(){document.querySelectorAll('.tab,section').forEach(function(x){x.classList.remove('active')});b.classList.add('active');document.getElementById(b.dataset.tab).classList.add('active')}});
+function activateTab(name){document.querySelectorAll('.tab,section').forEach(function(x){x.classList.remove('active')});var button=document.querySelector('.tab[data-tab="'+name+'"]'),section=document.getElementById(name);if(button)button.classList.add('active');if(section)section.classList.add('active')}
+document.querySelectorAll('.tab').forEach(function(b){b.onclick=function(){activateTab(b.dataset.tab)}});
+document.getElementById('homeLogo').onclick=function(){activateTab('home')};
 document.getElementById('addPlayer').onclick=function(){addPlayer()};document.getElementById('addKnownPlayer').onclick=function(){var id=document.getElementById('knownPlayers').value;if(id)addPlayer(id)};document.getElementById('applyLoadouts').onclick=saveLoadouts;document.getElementById('applyServer').onclick=saveServer;
 async function refreshStatus(){
  try{
@@ -280,7 +283,7 @@ function renderHome(h,rtt){
  document.getElementById('hostTime').textContent=c.host_local;
  document.getElementById('clockRate').textContent=c.day_acceleration+'× / '+c.night_acceleration+'×'+(c.persistent?' · persistent':' · reset on restart');
  document.getElementById('serverFps').textContent=res.fps===null?'Waiting for first log sample':res.fps+' FPS';
- document.getElementById('serverCpu').textContent=res.cpu_percent_avg===null?'Unavailable':res.cpu_percent_avg+'%';
+ document.getElementById('serverCpu').textContent=res.cpu_percent_avg===null?'Unavailable':res.cpu_percent_avg+'% of host';
  document.getElementById('serverMemory').textContent=res.memory_mb===null?'Unavailable':res.memory_mb+' MiB ('+res.memory_source+')';
  var charts=[
   ['playerChart','playerChartValue','players','#a9d28d',' players',0],
@@ -290,6 +293,7 @@ function renderHome(h,rtt){
   ['memoryChart','memoryChartValue','memory_mb','#73a7de',' MiB',0]
  ];
  charts.forEach(function(item){renderMetricChart(item[0],item[1],h.history||[],item[2],item[3],item[4],item[5])});
+ renderMetricChart('connectsChart','connectsChartValue',h.daily_connects||[],'connects','#b5d79b',' connects',0);
  var mods=document.getElementById('homeMods');mods.textContent='';
  s.mods_client.forEach(function(m){var chip=el('span','home-mod');chip.append(document.createTextNode(m),el('small','', 'client'));mods.append(chip)});
  s.mods_server.forEach(function(m){var chip=el('span','home-mod');chip.append(document.createTextNode(m),el('small','', 'server-only'));mods.append(chip)});

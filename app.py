@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Small LAN-only DayZ control panel; Python standard library only."""
 import json, mimetypes, os, re, shutil, socket, struct, subprocess, threading, time, zlib
-from datetime import datetime
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
@@ -313,11 +313,21 @@ def record_home_sample(sample):
             samples=json.loads(HISTORY_FILE.read_text()) if HISTORY_FILE.exists() else []
             if not isinstance(samples,list): samples=[]
         except (OSError,ValueError): samples=[]
+        # Older dashboard samples stored ps's per-core percentage, which could
+        # exceed 100%. Convert those historic points once so the chart uses
+        # the same total-host-capacity scale as new samples.
+        cpu_count=max(1,os.cpu_count() or 1)
+        for point in samples:
+            if isinstance(point,dict) and point.get('cpu_basis')!='host_capacity':
+                if point.get('cpu_pct') is not None:
+                    try: point['cpu_pct']=round(min(100.0,max(0.0,float(point['cpu_pct'])/cpu_count)),1)
+                    except (TypeError,ValueError): point['cpu_pct']=None
+                point['cpu_basis']='host_capacity'
         if samples:
             try:
                 if now-float(samples[-1].get('epoch',0))<30: return samples[-720:]
             except (TypeError,ValueError): pass
-        sample['epoch']=now
+        sample['epoch']=now; sample['cpu_basis']='host_capacity'
         samples.append(sample)
         samples=samples[-720:]
         temp=HISTORY_FILE.with_suffix('.tmp')
@@ -331,18 +341,28 @@ def home_overview():
     # or per-player ping; avoid presenting historical activity as live state.
     profile_dir=SERVER/'profiles'
     logs=sorted(profile_dir.glob('*.RPT'),key=lambda p:p.stat().st_mtime,reverse=True)[:100]
-    unique=set(); connections=[]; total=0
+    unique=set(); connections=[]; total=0; daily_counts={}
     for log in logs:
         try:
             date_match=re.search(r'(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})-(\d{2})',log.name)
             date=date_match.group(1) if date_match else ''
+            current_date=datetime.strptime(date,'%Y-%m-%d').date() if date else None
+            previous_seconds=None
             for line in log.read_text(errors='replace').splitlines():
+                clock=re.match(r'\s*(\d{2}):(\d{2}):(\d{2})',line)
+                if clock and current_date:
+                    seconds=int(clock.group(1))*3600+int(clock.group(2))*60+int(clock.group(3))
+                    if previous_seconds is not None and previous_seconds-seconds>12*3600:
+                        current_date+=timedelta(days=1)
+                    previous_seconds=seconds
                 if 'is connected' not in line: continue
                 match=re.search(r'Player\s+"((?:\\.|[^"\\])*)"\s+\(steamID=(\d{17})',line)
                 if not match: continue
                 name,steam_id=match.groups(); unique.add(steam_id); total+=1
-                clock=re.match(r'\s*(\d{2}:\d{2}:\d{2})',line)
-                when=(date+' '+clock.group(1)) if date and clock else date
+                when=(current_date.isoformat()+' '+clock.group(0).strip()) if current_date and clock else date
+                if current_date:
+                    day=current_date.isoformat()
+                    daily_counts[day]=daily_counts.get(day,0)+1
                 connections.append({'name':re.sub(r'\\([\\"])',r'\1',name) or 'Unknown','at':when})
         except OSError:
             continue
@@ -355,7 +375,10 @@ def home_overview():
                 if line.startswith('VmRSS:'):
                     memory_mb=round(int(line.split()[1])/1024,1); break
             cpu=subprocess.run(['ps','-p',pid,'-o','pcpu='],capture_output=True,text=True,check=True).stdout.strip()
-            if cpu: cpu_percent=round(float(cpu),1)
+            if cpu:
+                # ps reports multithreaded process use as a percentage of one
+                # logical CPU, so normalize against total host capacity.
+                cpu_percent=round(min(100.0,max(0.0,float(cpu)/max(1,os.cpu_count() or 1))),1)
         except (OSError,ValueError,subprocess.SubprocessError):
             pass
 
@@ -378,6 +401,9 @@ def home_overview():
         'resources':{'memory_mb':dayz_memory,'memory_source':'DayZ log' if logged['memory_mb'] is not None else 'Linux RSS',
                      'cpu_percent_avg':cpu_percent,'fps':fps},
         'history':history,
+        'daily_connects':[{'time':(now.date()-timedelta(days=offset)).strftime('%m-%d'),
+                           'connects':daily_counts.get((now.date()-timedelta(days=offset)).isoformat(),0)}
+                          for offset in range(13,-1,-1)],
         'clock':{'mode':cfg_value('serverTime','unknown'),'host_local':now.strftime('%I:%M %p %Z').lstrip('0'),
                  'day_acceleration':number('serverTimeAcceleration',1),
                  'night_acceleration':number('serverNightTimeAcceleration',1),
