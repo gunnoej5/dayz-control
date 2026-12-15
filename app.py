@@ -10,6 +10,7 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parent
 SERVER = Path('~/gameservers/dayz-server')
 MISSION_ROOT = SERVER / 'mpmissions'
+DAYZ_UNIT = Path('~/.config/systemd/user/dayz-server.service')
 LOADOUT = ROOT / 'config/loadout.json'
 START, END = '// >>> DAYZ-CONTROL GENERATED LOADOUT START', '// >>> DAYZ-CONTROL GENERATED LOADOUT END'
 lock = threading.Lock()
@@ -151,7 +152,7 @@ def make_generated(cfg):
     lines += ['    }', END]
     return '\n'.join(lines)
 def apply_loadout(cfg):
-    mission=active_mission()/'init.c'; src=mission.read_text()
+    mission=active_mission()/'init.c'; original=mission.read_text(); src=original
     generated=make_generated(cfg)
     if START in src and END in src:
         src=re.sub(re.escape(START)+r'.*?'+re.escape(END),generated,src,flags=re.S)
@@ -180,8 +181,7 @@ def apply_loadout(cfg):
         call_marker='\n\t\tplayer.RemoveAllItems();'
         if call_marker not in src: raise ValueError('Could not locate player.RemoveAllItems() in StartingEquipSetup')
         src=src.replace(call_marker,call_marker+'\n\t\tDayZControlEquip(player, player.GetIdentity().GetPlainId());',1)
-    if not mission.with_suffix('.c.bak').exists(): shutil.copy2(mission,mission.with_suffix('.c.bak'))
-    mission.write_text(src)
+    if src!=original: _write_config_text(mission,src)
     subprocess.run(['systemctl','--user','restart','dayz-server.service'],check=True)
 def terrain_mod_folder(suffix):
     # Newer DLC terrain (e.g. Sakhal, Nasdara) ships as its own top-level
@@ -623,12 +623,72 @@ def _write_server_settings(values):
     return True
 
 def _atomic_server_file(path,text):
+    _write_config_text(path,text)
+
+def _ensure_original_snapshot(path):
+    path=Path(path); original=path.with_name(path.name+'.orig')
+    if original.exists(): return original
+    if not path.exists(): raise ValueError('Cannot snapshot missing config: '+path.name)
+    # Older panel versions preserved a one-time *.bak before their first edit.
+    # Prefer that pre-panel file when upgrading; otherwise snapshot the current
+    # file before its first write under the rolling-backup policy.
+    legacy=path.with_name(path.name+'.bak')
+    shutil.copy2(legacy if legacy.exists() else path,original)
+    return original
+
+def _backup_before_write(path):
+    path=Path(path)
+    _ensure_original_snapshot(path)
     backup=path.with_name(path.name+'.bak')
-    if not backup.exists(): shutil.copy2(path,backup)
+    oldest=path.with_name(path.name+'.bak.4')
+    if oldest.exists(): oldest.unlink()
+    for index in range(4,0,-1):
+        source=path.with_name(path.name+f'.bak.{index-1}') if index>1 else backup
+        target=path.with_name(path.name+f'.bak.{index}')
+        if source.exists(): os.replace(source,target)
+    shutil.copy2(path,backup)
+
+def _write_config_text(path,text):
+    path=Path(path)
+    if not path.exists(): raise ValueError('Config file does not exist: '+path.name)
+    _backup_before_write(path)
     temp=path.with_name(path.name+'.dayz-control.tmp')
-    temp.write_text(text)
+    temp.write_bytes(text if isinstance(text,bytes) else text.encode())
     os.chmod(temp,path.stat().st_mode & 0o777)
     temp.replace(path)
+
+def _default_config_paths():
+    missions={active_mission()}
+    original_cfg=SERVER/'serverDZ.cfg.orig'
+    if original_cfg.is_file():
+        text=original_cfg.read_text(errors='replace')
+        match=re.search(r'template\s*=\s*"([^"]+)"',text)
+        if match and re.fullmatch(r'dayzOffline\.[A-Za-z0-9_]+',match.group(1)):
+            original_mission=MISSION_ROOT/match.group(1)
+            if original_mission.is_dir(): missions.add(original_mission)
+    paths=[SERVER/'serverDZ.cfg',DAYZ_UNIT]
+    for mission in sorted(missions): paths.extend((mission/'db'/'types.xml',mission/'init.c'))
+    return paths
+
+def _restore_defaults(restart=False):
+    if not isinstance(restart,bool): raise ValueError('restart must be true or false')
+    paths=_default_config_paths(); snapshots=[]
+    for path in paths:
+        original=path.with_name(path.name+'.orig')
+        if not path.is_file() or not original.is_file():
+            raise ValueError('Missing saved original for '+path.name+'; no files were restored')
+        snapshots.append((path,original))
+    changed=[]
+    for path,original in snapshots:
+        baseline=original.read_bytes()
+        if path.read_bytes()==baseline: continue
+        _write_config_text(path,baseline)
+        changed.append(path)
+    unit=DAYZ_UNIT
+    if unit in changed: subprocess.run(['systemctl','--user','daemon-reload'],check=True)
+    if changed and restart: _restart_dayz()
+    return {'changed':bool(changed),'files':[path.name for path in changed],
+            'map':current_map(),'restarted':bool(changed and restart)}
 
 def _economy_file():
     return active_mission()/'db'/'types.xml'
@@ -729,7 +789,7 @@ def apply_server(data):
     cfg=SERVER/'serverDZ.cfg'; txt=cfg.read_text()
     if not re.search(r'(template\s*=\s*")[^"]+("\s*;)',txt): raise ValueError('Could not find template line')
     new=re.sub(r'(template\s*=\s*")[^"]+("\s*;)',lambda x:x.group(1)+m+x.group(2),txt,count=1)
-    unit=Path('~/.config/systemd/user/dayz-server.service'); utxt=unit.read_text()
+    unit=DAYZ_UNIT; utxt=unit.read_text()
     line=re.search(r'^ExecStart=.*$',utxt,re.M)
     if not line: raise ValueError('Missing ExecStart')
     exec_line=line.group(0)
@@ -740,11 +800,9 @@ def apply_server(data):
     newunit=utxt[:line.start()]+exec_line+utxt[line.end():]
     changed_cfg=new!=txt; changed_unit=newunit!=utxt; changed=changed_cfg or changed_unit
     if changed_cfg:
-        if not cfg.with_suffix('.cfg.bak').exists(): shutil.copy2(cfg,cfg.with_suffix('.cfg.bak'))
-        cfg.write_text(new)
+        _write_config_text(cfg,new)
     if changed_unit:
-        if not unit.with_suffix('.service.bak').exists(): shutil.copy2(unit,unit.with_suffix('.service.bak'))
-        unit.write_text(newunit)
+        _write_config_text(unit,newunit)
         subprocess.run(['systemctl','--user','daemon-reload'],check=True)
     restart=bool(data.get('restart',True))
     if changed and restart: subprocess.run(['systemctl','--user','restart','dayz-server.service'],check=True)
@@ -783,7 +841,9 @@ class Handler(BaseHTTPRequestHandler):
                     for sid,v in data.get('players',{}).items():
                         if not re.fullmatch(r'\d{17}',sid): raise ValueError('Player keys must be 17-digit Steam64 IDs')
                         cfg['players'][sid]={'items':safe_items(v.get('items',[]))}
-                    LOADOUT.write_text(json.dumps(cfg,indent=2)+'\n'); apply_loadout(cfg)
+                    loadout_text=json.dumps(cfg,indent=2)+'\n'
+                    if LOADOUT.read_text()!=loadout_text: _write_config_text(LOADOUT,loadout_text)
+                    apply_loadout(cfg)
                 elif self.path=='/api/server':
                     result={'ok':True,**apply_server(data)}
                 elif self.path=='/api/settings':
@@ -792,6 +852,8 @@ class Handler(BaseHTTPRequestHandler):
                     changed=_write_server_settings(data.get('settings',{}))
                     if changed and restart: _restart_dayz()
                     result={'ok':True,'changed':changed,'restarted':bool(changed and restart)}
+                elif self.path=='/api/restore-defaults':
+                    result={'ok':True,**_restore_defaults(data.get('restart',False))}
                 elif self.path=='/api/economy':
                     restart=data.get('restart',False)
                     if not isinstance(restart,bool): raise ValueError('restart must be true or false')
