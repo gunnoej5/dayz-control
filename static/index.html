@@ -47,7 +47,7 @@ section{display:none}section.active{display:block}.card{background:linear-gradie
 <main>
 <section id="loadouts" class="active">
 <div class="card"><h2>Default loadout</h2><p class="hint">Added to every player alongside mission starting gear.</p><div id="defaultPicker"></div><div id="defaultItems" class="item-list"></div></div>
-<div class="card"><h2>Player overrides</h2><p class="hint">Player-specific items are additive to the default loadout.</p><div class="row"><input id="steamid" placeholder="17-digit Steam64 ID" inputmode="numeric"><button id="addPlayer">Add player</button></div><div id="players"></div></div>
+<div class="card"><h2>Player overrides</h2><p class="hint">Player-specific items are additive to the default loadout.</p><div class="row"><input id="steamid" placeholder="17-digit Steam64 ID" inputmode="numeric"><button id="addPlayer">Add by ID</button><select id="knownPlayers" aria-label="Previously connected players"><option value="">Loading connected players…</option></select><button id="addKnownPlayer">Add selected</button></div><p class="hint">Previously connected players are read from retained server logs. You can still enter a Steam64 ID manually.</p><div id="players"></div></div>
 <p class="hint">Items are grouped by the active mission’s types.xml categories. Containers hold one level of nested cargo; physical slot/cargo compatibility is not validated, so DayZ may warn and reject an incompatible item at runtime.</p>
 <button class="toolbar" id="applyLoadouts">Apply &amp; Restart</button><p id="loadStatus" class="status"></p>
 </section>
@@ -126,9 +126,18 @@ function readItems(listId){
  })
 }
 function mountLoadout(hostId,listId,items,nested){renderPicker(hostId,listId,nested);(items||[]).forEach(function(x){addItemRow(listId,x,nested)});syncPickerForList(listId,hostId)}
-function addPlayer(){
- var id=document.getElementById('steamid').value.trim();if(!/^\d{17}$/.test(id)){alert('Enter a 17-digit Steam64 ID');return}
- if(config.players[id])return;config.players[id]={items:[]};renderPlayers();document.getElementById('steamid').value=''
+function addPlayer(knownId){
+ var id=knownId||document.getElementById('steamid').value.trim();if(!/^\d{17}$/.test(id)){alert('Enter a 17-digit Steam64 ID');return}
+ if(config.players[id])return;config.players[id]={items:[]};renderPlayers();document.getElementById('steamid').value='';refreshKnownPlayers()
+}
+async function refreshKnownPlayers(){
+ var select=document.getElementById('knownPlayers');if(!select)return;
+ try{
+  var result=await api('/api/players'),players=result.players||[];select.innerHTML='';
+  var placeholder=el('option','','Select a previously connected player…');placeholder.value='';select.append(placeholder);
+  players.forEach(function(player){var option=el('option','',player.name+' — '+player.steamid+(player.last_seen?' · '+player.last_seen:''));option.value=player.steamid;option.disabled=!!config.players[player.steamid];select.append(option)});
+  if(!players.length)placeholder.textContent='No connected players found in retained logs'
+ }catch(e){select.innerHTML='';select.append(el('option','','Could not read connected players'))}
 }
 function renderPlayers(){
  var host=document.getElementById('players');host.innerHTML='';
@@ -201,7 +210,7 @@ function updateMapSelection(){
  renderMapShowcase(ms.value)
 }
 document.querySelectorAll('.tab').forEach(function(b){b.onclick=function(){document.querySelectorAll('.tab,section').forEach(function(x){x.classList.remove('active')});b.classList.add('active');document.getElementById(b.dataset.tab).classList.add('active')}});
-document.getElementById('addPlayer').onclick=addPlayer;document.getElementById('applyLoadouts').onclick=saveLoadouts;document.getElementById('applyServer').onclick=saveServer;
+document.getElementById('addPlayer').onclick=function(){addPlayer()};document.getElementById('addKnownPlayer').onclick=function(){var id=document.getElementById('knownPlayers').value;if(id)addPlayer(id)};document.getElementById('applyLoadouts').onclick=saveLoadouts;document.getElementById('applyServer').onclick=saveServer;
 async function refreshStatus(){
  try{
   var s=await api('/api/status');
@@ -232,7 +241,7 @@ refreshStatus();setInterval(refreshStatus,10000);
 (async function(){
  try{
   meta=await api('/api/meta');config=(await api('/api/loadouts')).config;
-  mountLoadout('defaultPicker','defaultItems',config.default.items,false);renderPlayers();
+  mountLoadout('defaultPicker','defaultItems',config.default.items,false);renderPlayers();await refreshKnownPlayers();
   var ms=document.getElementById('map');meta.maps.forEach(function(m){var o=el('option','',m.name+(m.installed?'':' — terrain not installed'));o.value=m.name;o.disabled=!m.installed;ms.append(o)});
   ms.value=meta.map;ms.onchange=updateMapSelection;updateMapSelection();
   var md=document.getElementById('mods');if(!meta.mods.length)md.append(el('p','hint','No @-prefixed mod folders or symlinks found.'));

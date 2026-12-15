@@ -149,6 +149,30 @@ def server_status():
         'mods_client': client,
         'mods_server': server_only,
     }
+def known_players():
+    # DayZ RPTs record stable Steam64 IDs on successful connection lines.
+    # Read only server-owned logs; never infer IDs from character save files.
+    profile_dir=SERVER/'profiles'
+    logs=sorted(profile_dir.glob('*.RPT'),key=lambda p:p.stat().st_mtime,reverse=True)[:100]
+    found={}
+    for log in logs:
+        try:
+            log_date=re.search(r'(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})-(\d{2})',log.name)
+            date=log_date.group(1) if log_date else ''
+            for line in log.read_text(errors='replace').splitlines():
+                if 'is connected' not in line: continue
+                match=re.search(r'Player\s+"((?:\\.|[^"\\])*)"\s+\(steamID=(\d{17})',line)
+                if not match: continue
+                name,steam_id=match.groups()
+                name=re.sub(r'\\([\\"])',r'\1',name)
+                time_match=re.match(r'\s*(\d{2}:\d{2}:\d{2})',line)
+                seen=(date+' '+time_match.group(1)) if date and time_match else date
+                prior=found.get(steam_id)
+                if not prior or seen>prior['last_seen']:
+                    found[steam_id]={'steamid':steam_id,'name':name or 'Unknown','last_seen':seen}
+        except OSError:
+            continue
+    return sorted(found.values(),key=lambda player:(player['name'].casefold(),player['steamid']))
 def current_map():
     m=re.search(r'template\s*=\s*"([^"]+)"', (SERVER/'serverDZ.cfg').read_text())
     return m.group(1) if m else ''
@@ -202,6 +226,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path=='/api/loadouts': self.respond({'config':load_config()})
         elif path=='/api/meta': self.respond({'items':sorted(item_classnames()),'categories':item_categories(),'maps':missions(),'mods':mods(),'map':current_map()})
         elif path=='/api/status': self.respond(server_status())
+        elif path=='/api/players': self.respond({'players':known_players()})
         else:
             static_root=(ROOT/'static').resolve()
             candidate=(static_root/path.lstrip('/')).resolve()
