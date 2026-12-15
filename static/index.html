@@ -37,15 +37,38 @@ section{display:none}section.active{display:block}.card{background:linear-gradie
 .map-thumbs{display:flex;gap:8px;justify-content:center;margin-top:10px}.map-thumb{width:54px;height:54px;padding:2px;flex:0 0 auto;background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:hidden;opacity:.68;transition:opacity .15s,border-color .15s,transform .15s}.map-thumb img{width:100%;height:100%;object-fit:cover;display:block}.map-thumb:hover,.map-thumb:focus-visible,.map-thumb[aria-pressed="true"]{opacity:1;border-color:var(--accent);transform:translateY(-2px)}
 .map-copy .eyebrow{font-size:11px;letter-spacing:.15em;color:var(--accent);font-weight:700}.map-copy h2{font-size:25px;margin:7px 0 12px}.map-copy p{color:#c0cec3;line-height:1.65;max-width:58ch}.map-source{display:inline-flex;margin-top:8px;color:var(--accent);font-size:13px;text-decoration:none;border-bottom:1px solid #b5d79b66;padding-bottom:3px}.map-source:hover{border-color:var(--accent)}
 #runningMods{display:flex;flex-wrap:wrap;gap:8px}.running-mod-chip{display:inline-flex;align-items:center;gap:7px;background:#14231a;border:1px solid #45614a;border-radius:999px;padding:6px 11px;color:var(--ink);font-size:13px}.running-mod-chip small{font-size:10px;color:var(--accent);text-transform:uppercase;letter-spacing:.06em}.mod-empty{color:var(--muted);font-size:13px}
+.home-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:18px 0}.home-metric{margin:0!important;min-height:130px;display:flex;flex-direction:column;justify-content:center}.home-label{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted)}.home-value{font-size:27px;font-weight:700;margin:8px 0 4px;overflow-wrap:anywhere}.home-detail{font-size:12px;color:var(--muted)}
+.home-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}.home-facts{display:grid;gap:10px}.home-fact{display:flex;justify-content:space-between;gap:14px;border-bottom:1px solid #293a30;padding:7px 0}.home-fact span:first-child{color:var(--muted)}.home-fact strong{text-align:right;overflow-wrap:anywhere}.home-mods{display:flex;flex-wrap:wrap;gap:8px}.home-mod{border:1px solid var(--line);background:#202e25;border-radius:999px;padding:6px 10px;font-size:13px}.home-mod small{color:var(--muted);margin-left:6px}.connections{display:grid}.connection-row{display:flex;justify-content:space-between;gap:12px;padding:9px 2px;border-bottom:1px solid #293a30}.connection-row:last-child{border-bottom:0}.connection-time{color:var(--muted);font-size:12px;white-space:nowrap}
+@media(max-width:800px){.home-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:620px){.home-columns{grid-template-columns:1fr}.home-value{font-size:23px}}
 @media(max-width:720px){header,main{padding:15px}header{min-height:148px;align-items:flex-end;justify-content:center;padding-top:74px;gap:12px}.logo-watermark{left:50%;top:10px;transform:translateX(-50%);height:56px;width:150px}h1{top:74px;font-size:20px}nav{width:100%;justify-content:center}nav button{flex:1;max-width:180px}.categories{grid-template-columns:1fr}.item-name{min-width:100%}.nested{margin-left:8px;padding-left:8px}}
 @media(max-width:620px){.map-showcase{grid-template-columns:1fr;gap:18px}.map-gallery{width:min(100%,320px);margin:auto}.map-copy h2{font-size:21px}}
 </style>
 </head>
 <body>
-<header><img class="logo-watermark" src="/dayz-logo-white.png" alt="DayZ logo"><h1>DayZ Control</h1><nav><button class="tab active" data-tab="loadouts">Loadouts</button><button class="tab" data-tab="server">Mods &amp; Map</button></nav></header>
+<header><img class="logo-watermark" src="/dayz-logo-white.png" alt="DayZ logo"><h1>DayZ Control</h1><nav><button class="tab active" data-tab="home">Home</button><button class="tab" data-tab="loadouts">Loadouts</button><button class="tab" data-tab="server">Mods &amp; Map</button></nav></header>
 <div class="status-bar" id="statusBar"><div class="status-bar-inner"><span class="dot" id="statusDot"></span><b id="statusText">Checking…</b><span id="statusMods"></span></div></div>
 <main>
-<section id="loadouts" class="active">
+<section id="home" class="active">
+ <div class="home-metrics">
+  <div class="card home-metric"><span class="home-label">Server</span><strong class="home-value" id="homeState">Checking…</strong><span class="home-detail" id="homeMap">Waiting for status</span></div>
+  <div class="card home-metric"><span class="home-label">Successful connects</span><strong class="home-value" id="connectCount">—</strong><span class="home-detail">Across retained server logs</span></div>
+  <div class="card home-metric"><span class="home-label">Unique players</span><strong class="home-value" id="uniquePlayers">—</strong><span class="home-detail">Steam accounts seen in those logs</span></div>
+  <div class="card home-metric"><span class="home-label">Panel RTT</span><strong class="home-value" id="panelRtt">—</strong><span class="home-detail">Browser ↔ dayz-host panel, not per-player game ping</span></div>
+ </div>
+ <div class="home-columns">
+  <div class="card"><h2>Running Mods</h2><p class="hint">Current launch flags, refreshed every 10 seconds.</p><div class="home-mods" id="homeMods"><span class="hint">Loading…</span></div></div>
+  <div class="card"><h2>World clock &amp; resources</h2><div class="home-facts">
+   <div class="home-fact"><span>Clock mode</span><strong id="clockMode">—</strong></div>
+   <div class="home-fact"><span>Host local time</span><strong id="hostTime">—</strong></div>
+   <div class="home-fact"><span>Day / night acceleration</span><strong id="clockRate">—</strong></div>
+   <div class="home-fact"><span>Server process CPU (average)</span><strong id="serverCpu">—</strong></div>
+   <div class="home-fact"><span>Server process memory</span><strong id="serverMemory">—</strong></div>
+  </div><p class="hint">The actual accelerated in-game clock and individual player ping aren’t exposed by current telemetry; clock rates are configured values.</p></div>
+ </div>
+ <div class="card"><h2>Recent connections</h2><div class="connections" id="recentConnections"><span class="hint">Loading retained connection logs…</span></div><p class="hint" id="connectionSource"></p></div>
+</section>
+<section id="loadouts">
 <div class="card"><h2>Default loadout</h2><p class="hint">Added to every player alongside mission starting gear.</p><div id="defaultPicker"></div><div id="defaultItems" class="item-list"></div></div>
 <div class="card"><h2>Player overrides</h2><p class="hint">Player-specific items are additive to the default loadout.</p><div class="row"><input id="steamid" placeholder="17-digit Steam64 ID" inputmode="numeric"><button id="addPlayer">Add by ID</button><select id="knownPlayers" aria-label="Previously connected players"><option value="">Loading connected players…</option></select><button id="addKnownPlayer">Add selected</button></div><p class="hint">Previously connected players are read from retained server logs. You can still enter a Steam64 ID manually.</p><div id="players"></div></div>
 <p class="hint">Items are grouped by the active mission’s types.xml categories. Containers hold one level of nested cargo; physical slot/cargo compatibility is not validated, so DayZ may warn and reject an incompatible item at runtime.</p>
@@ -213,7 +236,8 @@ document.querySelectorAll('.tab').forEach(function(b){b.onclick=function(){docum
 document.getElementById('addPlayer').onclick=function(){addPlayer()};document.getElementById('addKnownPlayer').onclick=function(){var id=document.getElementById('knownPlayers').value;if(id)addPlayer(id)};document.getElementById('applyLoadouts').onclick=saveLoadouts;document.getElementById('applyServer').onclick=saveServer;
 async function refreshStatus(){
  try{
-  var s=await api('/api/status');
+  var started=performance.now(),h=await api('/api/home'),rtt=performance.now()-started,s=h.status;
+  renderHome(h,rtt);
   var dot=document.getElementById('statusDot'),text=document.getElementById('statusText'),mods=document.getElementById('statusMods');
   serverStatusSnapshot=s;
   dot.className='dot '+(s.online?'on':'off');
@@ -228,6 +252,27 @@ async function refreshStatus(){
  }catch(e){
   document.getElementById('statusDot').className='dot off';document.getElementById('statusText').textContent='Server: UNKNOWN ('+e.message+')';
  }
+}
+function renderHome(h,rtt){
+ var s=h.status,p=h.players,c=h.clock,res=h.resources;
+ var state=document.getElementById('homeState');state.textContent=s.online?'ONLINE':'OFFLINE';state.style.color=s.online?'var(--accent)':'var(--warn)';
+ document.getElementById('homeMap').textContent=(s.map||'Map unknown').replace(/^dayzOffline\./,'')+' · '+s.state+'/'+s.substate;
+ document.getElementById('connectCount').textContent=p.connections;
+ document.getElementById('uniquePlayers').textContent=p.unique_players;
+ document.getElementById('panelRtt').textContent=Math.round(rtt)+' ms';
+ document.getElementById('clockMode').textContent=c.mode;
+ document.getElementById('hostTime').textContent=c.host_local;
+ document.getElementById('clockRate').textContent=c.day_acceleration+'× / '+c.night_acceleration+'×'+(c.persistent?' · persistent':' · reset on restart');
+ document.getElementById('serverCpu').textContent=res.cpu_percent_avg===null?'Unavailable':res.cpu_percent_avg+'%';
+ document.getElementById('serverMemory').textContent=res.memory_mb===null?'Unavailable':res.memory_mb+' MiB RSS';
+ var mods=document.getElementById('homeMods');mods.textContent='';
+ s.mods_client.forEach(function(m){var chip=el('span','home-mod');chip.append(document.createTextNode(m),el('small','', 'client'));mods.append(chip)});
+ s.mods_server.forEach(function(m){var chip=el('span','home-mod');chip.append(document.createTextNode(m),el('small','', 'server-only'));mods.append(chip)});
+ if(!s.mods_client.length&&!s.mods_server.length)mods.append(el('span','hint','No mods configured'));
+ var list=document.getElementById('recentConnections');list.textContent='';
+ if(p.recent.length){p.recent.forEach(function(item){var row=el('div','connection-row');row.append(el('strong','',item.name),el('span','connection-time',item.at));list.append(row)})}
+ else list.append(el('span','hint','No successful connections found in retained logs.'));
+ document.getElementById('connectionSource').textContent=p.source+' · historical activity, not a live online-player count.';
 }
 function syncAvailableModSelections(){
  if(!serverStatusSnapshot||modSelectionsDirty)return;

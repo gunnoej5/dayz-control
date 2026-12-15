@@ -11,6 +11,10 @@ python3 app.py
 
 Open `http://<host-lan-address>:9797/`.
 
+## Home dashboard
+
+The Home tab summarizes the live service state, configured map and launch mods, successful connections and unique Steam accounts found in the 100 most recently retained server RPT logs, and recent connection events. Server-process RSS and average CPU are read from `/proc`/`ps`; Panel RTT measures the browser's HTTP round-trip to this panel, not a DayZ player's in-game ping. The clock section shows the configured `serverTime` mode, host-local time, and day/night acceleration settings. It does not claim to expose the live accelerated in-game clock or a live online-player count; those need a game-side/RCon telemetry source not currently configured.
+
 The supplied `systemd/dayz-control.service` is a user unit; it is provided but not installed or enabled by this project. To install it:
 
 ```sh

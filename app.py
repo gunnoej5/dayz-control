@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Small LAN-only DayZ control panel; Python standard library only."""
 import json, mimetypes, os, re, shutil, subprocess, threading
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
@@ -11,6 +12,8 @@ MISSION_ROOT = SERVER / 'mpmissions'
 LOADOUT = ROOT / 'config/loadout.json'
 START, END = '// >>> DAYZ-CONTROL GENERATED LOADOUT START', '// >>> DAYZ-CONTROL GENERATED LOADOUT END'
 lock = threading.Lock()
+home_cache_lock = threading.Lock()
+home_cache = {'at': 0.0, 'data': None}
 
 def load_config():
     return json.loads(LOADOUT.read_text())
@@ -190,6 +193,69 @@ def server_status():
         'mods_client': client,
         'mods_server': server_only,
     }
+
+def home_overview():
+    # Read a bounded set of retained RPTs. These provide successful connect
+    # events and Steam64 IDs, but do not reliably represent who is online now
+    # or per-player ping; avoid presenting historical activity as live state.
+    profile_dir=SERVER/'profiles'
+    logs=sorted(profile_dir.glob('*.RPT'),key=lambda p:p.stat().st_mtime,reverse=True)[:100]
+    unique=set(); connections=[]; total=0
+    for log in logs:
+        try:
+            date_match=re.search(r'(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})-(\d{2})',log.name)
+            date=date_match.group(1) if date_match else ''
+            for line in log.read_text(errors='replace').splitlines():
+                if 'is connected' not in line: continue
+                match=re.search(r'Player\s+"((?:\\.|[^"\\])*)"\s+\(steamID=(\d{17})',line)
+                if not match: continue
+                name,steam_id=match.groups(); unique.add(steam_id); total+=1
+                clock=re.match(r'\s*(\d{2}:\d{2}:\d{2})',line)
+                when=(date+' '+clock.group(1)) if date and clock else date
+                connections.append({'name':re.sub(r'\\([\\"])',r'\1',name) or 'Unknown','at':when})
+        except OSError:
+            continue
+    connections.sort(key=lambda item:item['at'],reverse=True)
+
+    status=server_status(); pid=status.get('pid','0'); memory_mb=None; cpu_percent=None
+    if pid.isdigit() and int(pid)>0:
+        try:
+            for line in Path('/proc/'+pid+'/status').read_text().splitlines():
+                if line.startswith('VmRSS:'):
+                    memory_mb=round(int(line.split()[1])/1024,1); break
+            cpu=subprocess.run(['ps','-p',pid,'-o','pcpu='],capture_output=True,text=True,check=True).stdout.strip()
+            if cpu: cpu_percent=round(float(cpu),1)
+        except (OSError,ValueError,subprocess.SubprocessError):
+            pass
+
+    cfg=(SERVER/'serverDZ.cfg').read_text(errors='replace')
+    def cfg_value(key, default=''):
+        match=re.search(r'^\s*'+re.escape(key)+r'\s*=\s*("[^"\r\n]*"|[^;\r\n]+)',cfg,re.M)
+        return match.group(1).strip().strip('"') if match else default
+    def number(key, default):
+        try: return float(cfg_value(key,str(default)))
+        except ValueError: return default
+    now=datetime.now().astimezone()
+    return {
+        'status':status,
+        'players':{'connections':total,'unique_players':len(unique),'recent':connections[:8],
+                   'source':'last 100 retained server RPT logs'},
+        'resources':{'memory_mb':memory_mb,'cpu_percent_avg':cpu_percent},
+        'clock':{'mode':cfg_value('serverTime','unknown'),'host_local':now.strftime('%I:%M %p %Z').lstrip('0'),
+                 'day_acceleration':number('serverTimeAcceleration',1),
+                 'night_acceleration':number('serverNightTimeAcceleration',1),
+                 'persistent':cfg_value('serverTimePersistent','1') not in ('0','false','False')}
+    }
+
+def home_data():
+    # Reuse the snapshot briefly: the panel polls every 10s and the profile
+    # RPTs can be large, while a few seconds of staleness is immaterial here.
+    now=os.times().elapsed
+    with home_cache_lock:
+        if home_cache['data'] is not None and now-home_cache['at']<5:
+            return home_cache['data']
+        data=home_overview(); home_cache.update(at=now,data=data)
+        return data
 def known_players():
     # DayZ RPTs record stable Steam64 IDs on successful connection lines.
     # Read only server-owned logs; never infer IDs from character save files.
@@ -267,6 +333,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path=='/api/loadouts': self.respond({'config':load_config()})
         elif path=='/api/meta': self.respond({'items':sorted(item_classnames()),'categories':item_categories(),'maps':missions(),'mods':mods(),'map':current_map()})
         elif path=='/api/status': self.respond(server_status())
+        elif path=='/api/home': self.respond(home_data())
         elif path=='/api/players': self.respond({'players':known_players()})
         else:
             static_root=(ROOT/'static').resolve()
