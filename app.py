@@ -109,7 +109,12 @@ def apply_loadout(cfg):
         src=src[:pos]+'\n'+generated+'\n'+src[pos:]
         marker='\n\t}\n};\n\nMission CreateCustomMission'
         if marker not in src: raise ValueError('Could not locate end of StartingEquipSetup')
-        src=src.replace(marker,'\n\t\tDayZControlEquip(player, player.GetIdentity().GetId());'+marker,1)
+        # Bug: GetId() returns DayZ's internal hashed GUID (the "id=" field in
+        # admin logs), not the raw Steam64 - so a per-player loadout's
+        # "steamId == '<digits>'" comparison could never match any real
+        # connecting player. GetPlainId() returns the actual SteamID64
+        # (matches the "steamID=" field in the same admin log lines).
+        src=src.replace(marker,'\n\t\tDayZControlEquip(player, player.GetIdentity().GetPlainId());'+marker,1)
     if not mission.with_suffix('.c.bak').exists(): shutil.copy2(mission,mission.with_suffix('.c.bak'))
     mission.write_text(src)
     subprocess.run(['systemctl','--user','restart','dayz-server.service'],check=True)
