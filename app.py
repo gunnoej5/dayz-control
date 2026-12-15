@@ -198,7 +198,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path=urlparse(self.path).path
         if path=='/':
-            data=(ROOT/'static/index.html').read_bytes(); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
+            data=(ROOT/'static/index.html').read_bytes(); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
         elif path=='/api/loadouts': self.respond({'config':load_config()})
         elif path=='/api/meta': self.respond({'items':sorted(item_classnames()),'categories':item_categories(),'maps':missions(),'mods':mods(),'map':current_map()})
         elif path=='/api/status': self.respond(server_status())
@@ -207,7 +207,7 @@ class Handler(BaseHTTPRequestHandler):
             candidate=(static_root/path.lstrip('/')).resolve()
             if candidate.is_file() and static_root in candidate.parents:
                 ctype=mimetypes.guess_type(str(candidate))[0] or 'application/octet-stream'
-                data=candidate.read_bytes(); self.send_response(200); self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
+                data=candidate.read_bytes(); self.send_response(200); self.send_header('Content-Type',ctype); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
             else:
                 self.respond({'error':'not found'},404)
     def do_POST(self):
