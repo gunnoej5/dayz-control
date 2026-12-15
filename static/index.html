@@ -5,10 +5,12 @@
 <title>DayZ Control</title>
 <style>
 :root{color-scheme:dark;--bg:#101713;--panel:#18231d;--line:#31453a;--ink:#e7eee8;--muted:#9eafa3;--accent:#b5d79b;--warn:#edbd73;--panel2:#202e25;--glow:#b5d79b22}
-*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% -30%,#25392b 0,var(--bg) 62%);color:var(--ink);font:15px system-ui,sans-serif;min-height:100vh}
-header,main{max-width:1100px;margin:auto;padding:22px}header{display:flex;align-items:center;gap:20px;border-bottom:1px solid var(--line)}
-/* Banner hook: static/banner.jpg is optional; the dark gradient keeps future banner text readable. */
-.hero{background-color:var(--bg);background-image:linear-gradient(90deg,#101713f2,#101713b8),url('banner.jpg');background-size:cover;background-position:center}
+*{box-sizing:border-box}
+/* Banner hook: static/banner.jpg is optional; the dark gradient keeps page content readable over it everywhere, not just the header. Fixed attachment so it stays put while the page scrolls. */
+body{margin:0;background-color:var(--bg);background-image:radial-gradient(ellipse at 50% -30%,#25392b66 0,#10171399 62%),linear-gradient(180deg,#101713d8,#101713f2 55%,var(--bg) 100%),url('banner.jpg');background-size:auto,auto,cover;background-position:center,center,center 25%;background-attachment:fixed,fixed,fixed;background-repeat:no-repeat;color:var(--ink);font:15px system-ui,sans-serif;min-height:100vh}
+header,main,.status-bar-inner{max-width:1100px;margin:auto;padding:22px}
+header{display:flex;align-items:center;gap:20px;border-bottom:1px solid var(--line);position:relative;overflow:hidden}
+.logo-watermark{position:absolute;right:-10px;top:50%;transform:translateY(-50%);height:92px;opacity:.16;pointer-events:none;filter:drop-shadow(0 0 10px #000a)}
 h1{font-size:22px;margin:0 auto 0 0;letter-spacing:.02em}nav{display:flex;gap:8px}
 button,select,input{font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:9px}
 button{cursor:pointer;transition:border-color .15s,background .15s,transform .15s}button:hover,.active{border-color:var(--accent);color:var(--accent)}button:hover{background:#293a2e}
@@ -24,7 +26,8 @@ section{display:none}section.active{display:block}.card{background:linear-gradie
 .item-list{margin-top:12px}.item{border:1px solid #35493b;border-radius:9px;padding:10px;margin:8px 0;background:#1b2a20}.item-main{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.item-name{font-weight:650;min-width:150px;flex:1}.stepper{display:flex;align-items:center;gap:4px}.stepper button{padding:3px 9px}.stepper input{width:64px;text-align:center;padding:6px}.item-actions{display:flex;gap:6px}.small{font-size:12px;padding:6px 8px}.nested{margin:10px 0 0 20px;padding-left:12px;border-left:2px solid #56714e}.nested-title{font-size:12px;color:var(--muted);margin:8px 0}
 .danger{color:#f0a89a}.player-head{display:flex;justify-content:space-between;align-items:center;gap:10px}.empty{color:var(--muted);font-size:13px;padding:8px}
 #mods .row{padding:8px 0;border-bottom:1px solid #26372c}
-.status-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--muted);padding:10px 22px;border-bottom:1px solid var(--line);background:#0e1511}
+.status-bar{border-bottom:1px solid var(--line);background:#0e1511cc;backdrop-filter:blur(2px)}
+.status-bar-inner{display:flex!important;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--muted);padding:10px 22px!important}
 .dot{width:10px;height:10px;border-radius:50%;flex:0 0 auto;background:#777;box-shadow:0 0 6px #7777}
 .dot.on{background:#8fd17a;box-shadow:0 0 8px #8fd17a99}.dot.off{background:#e07a6b;box-shadow:0 0 8px #e07a6b99}
 .status-bar b{color:var(--ink)}.mod-chip{background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:12px}
@@ -32,8 +35,8 @@ section{display:none}section.active{display:block}.card{background:linear-gradie
 </style>
 </head>
 <body>
-<header class="hero"><h1>DayZ Control</h1><nav><button class="tab active" data-tab="loadouts">Loadouts</button><button class="tab" data-tab="server">Mods &amp; Map</button></nav></header>
-<div class="status-bar" id="statusBar"><span class="dot" id="statusDot"></span><b id="statusText">Checking…</b><span id="statusMods"></span></div>
+<header><h1>DayZ Control</h1><nav><button class="tab active" data-tab="loadouts">Loadouts</button><button class="tab" data-tab="server">Mods &amp; Map</button></nav><img class="logo-watermark" src="dayz-logo.png" alt="" onerror="this.remove()"></header>
+<div class="status-bar" id="statusBar"><div class="status-bar-inner"><span class="dot" id="statusDot"></span><b id="statusText">Checking…</b><span id="statusMods"></span></div></div>
 <main>
 <section id="loadouts" class="active">
 <div class="card"><h2>Default loadout</h2><p class="hint">Added to every player alongside mission starting gear.</p><div id="defaultPicker"></div><div id="defaultItems" class="item-list"></div></div>
