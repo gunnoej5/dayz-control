@@ -1,3 +1,150 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DayZ Control</title><style>
-:root{color-scheme:dark;--bg:#101713;--panel:#18231d;--line:#31453a;--ink:#e7eee8;--muted:#9eafa3;--accent:#b5d79b;--warn:#edbd73}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif}header,main{max-width:1050px;margin:auto;padding:22px}header{display:flex;align-items:center;gap:20px;border-bottom:1px solid var(--line)}h1{font-size:22px;margin:0 auto 0 0}nav{display:flex;gap:8px}button,select,input{font:inherit;color:inherit;background:#202e25;border:1px solid var(--line);border-radius:6px;padding:9px}button{cursor:pointer}button:hover,.active{border-color:var(--accent);color:var(--accent)}section{display:none}section.active{display:block}.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px;margin:18px 0}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.row select{min-width:260px}.item{display:flex;gap:8px;margin:8px 0}.item select{flex:1}.item input{width:82px}.hint,.status{color:var(--muted)}.status{min-height:1.5em}.warning{color:var(--warn)}.toolbar{margin-top:14px}h2{font-size:18px;margin:0 0 12px}label{color:var(--muted)}</style><header><h1>DayZ Control</h1><nav><button class="tab active" data-tab="loadouts">Loadouts</button><button class="tab" data-tab="server">Mods &amp; Map</button></nav></header><main><section id="loadouts" class="active"><div class="card"><h2>Default items</h2><div id="defaultItems"></div><button onclick="addItem('defaultItems')">Add item</button></div><div class="card"><h2>Player overrides</h2><div class="row"><input id="steamid" placeholder="17-digit Steam64 ID"><button onclick="addPlayer()">Add player</button></div><div id="players"></div></div><p class="hint">Items are added to inventory in addition to the mission’s existing starting gear. V1 supports flat inventory items only.</p><button class="toolbar" onclick="saveLoadouts()">Apply &amp; Restart</button><p id="loadStatus" class="status"></p></section><section id="server"><div class="card"><h2>Map</h2><select id="map"></select><p id="mapHint" class="hint"></p></div><div class="card"><h2>Installed mods</h2><p class="hint">Only existing @-folders/symlinks are listed. No Workshop downloader.</p><div id="mods"></div></div><button onclick="saveServer()">Apply &amp; Restart</button><p id="serverStatus" class="status"></p></section></main><script>
-let meta={},config={};async function api(path,opts){let r=await fetch(path,opts);let j=await r.json();if(!r.ok)throw Error(j.error||r.statusText);return j}function itemRow(parent,item={classname:'',count:1}){let d=document.createElement('div');d.className='item';let s=document.createElement('select');s.innerHTML='<option value="">Choose item…</option>'+meta.items.map(x=>`<option>${x}</option>`).join('');s.value=item.classname;let n=document.createElement('input');n.type='number';n.min=1;n.max=100;n.value=item.count;let b=document.createElement('button');b.textContent='Remove';b.onclick=()=>d.remove();d.append(s,n,b);document.getElementById(parent).append(d)}function addItem(p){itemRow(p)}function renderItems(id,items){let e=document.getElementById(id);e.innerHTML='';(items||[]).forEach(x=>itemRow(id,x))}function addPlayer(){let id=document.getElementById('steamid').value.trim();if(!/^\d{17}$/.test(id))return alert('Enter a 17-digit Steam64 ID');if(config.players[id])return;config.players[id]={items:[]};renderPlayers()}function renderPlayers(){let e=document.getElementById('players');e.innerHTML='';for(let [id,p] of Object.entries(config.players)){let d=document.createElement('div');d.className='card';d.innerHTML=`<h2>${id}</h2><div id="p_${id}"></div><button>Add item</button> <button>Remove player</button>`;let [a,b]=d.querySelectorAll('button');a.onclick=()=>itemRow('p_'+id);b.onclick=()=>{delete config.players[id];renderPlayers()};e.append(d);renderItems('p_'+id,p.items)}}function readItems(id){return [...document.getElementById(id).querySelectorAll('.item')].filter(x=>x.children[0].value).map(x=>({classname:x.children[0].value,count:+x.children[1].value}))}async function saveLoadouts(){try{let c={default:{items:readItems('defaultItems')},players:{}};for(let id of Object.keys(config.players))c.players[id]={items:readItems('p_'+id)};await api('/api/loadouts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(c)});config=c;document.getElementById('loadStatus').textContent='Applied and restarted.'}catch(e){document.getElementById('loadStatus').textContent=e.message}}async function saveServer(){try{let mods={};document.querySelectorAll('[data-mod]').forEach(x=>mods[x.dataset.mod]=x.value);await api('/api/server',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({map:document.getElementById('map').value,mods})});document.getElementById('serverStatus').textContent='Applied and restarted.'}catch(e){document.getElementById('serverStatus').textContent=e.message}}document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tab,section').forEach(x=>x.classList.remove('active'));b.classList.add('active');document.getElementById(b.dataset.tab).classList.add('active')});(async()=>{meta=await api('/api/meta');config=(await api('/api/loadouts')).config;renderItems('defaultItems',config.default.items);renderPlayers();let ms=document.getElementById('map');for(let m of meta.maps){let o=document.createElement('option');o.value=m.name;o.textContent=m.name+(m.installed?'':' — terrain not installed');o.disabled=!m.installed;ms.append(o)}ms.value=meta.map;ms.onchange=()=>document.getElementById('mapHint').textContent=meta.maps.find(x=>x.name===ms.value)?.installed?'Terrain installed.':'Terrain not installed.';let md=document.getElementById('mods');if(!meta.mods.length)md.innerHTML='<p class="hint">No @-prefixed mod folders or symlinks found.</p>';for(let m of meta.mods){let d=document.createElement('div');d.className='row';d.innerHTML=`<label>${m}</label><select data-mod="${m}"><option value="unused">Unused</option><option value="client">Client mod (-mod)</option><option value="server">Server-only mod (-serverMod)</option></select>`;md.append(d)}})().catch(e=>document.body.insertAdjacentHTML('beforeend',`<p class="status">Load error: ${e.message}</p>`));</script></html>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DayZ Control</title>
+<style>
+:root{color-scheme:dark;--bg:#101713;--panel:#18231d;--line:#31453a;--ink:#e7eee8;--muted:#9eafa3;--accent:#b5d79b;--warn:#edbd73;--panel2:#202e25;--glow:#b5d79b22}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% -30%,#25392b 0,var(--bg) 62%);color:var(--ink);font:15px system-ui,sans-serif;min-height:100vh}
+header,main{max-width:1100px;margin:auto;padding:22px}header{display:flex;align-items:center;gap:20px;border-bottom:1px solid var(--line)}
+/* Banner hook: static/banner.jpg is optional; the dark gradient keeps future banner text readable. */
+.hero{background-color:var(--bg);background-image:linear-gradient(90deg,#101713f2,#101713b8),url('banner.jpg');background-size:cover;background-position:center}
+h1{font-size:22px;margin:0 auto 0 0;letter-spacing:.02em}nav{display:flex;gap:8px}
+button,select,input{font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:9px}
+button{cursor:pointer;transition:border-color .15s,background .15s,transform .15s}button:hover,.active{border-color:var(--accent);color:var(--accent)}button:hover{background:#293a2e}
+section{display:none}section.active{display:block}.card{background:linear-gradient(145deg,#1a261f,#17221b);border:1px solid var(--line);border-radius:12px;padding:18px;margin:18px 0;box-shadow:0 8px 28px #0002}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.row select{min-width:260px}.hint,.status{color:var(--muted)}.status{min-height:1.5em}.warning{color:var(--warn)}.toolbar{margin-top:14px}h2{font-size:18px;margin:0 0 12px}label{color:var(--muted)}
+.loadout{padding:0;border:0;margin:14px 0}.loadout legend{font-size:16px;font-weight:650;margin-bottom:8px}
+.picker{border:1px solid #293a30;border-radius:10px;padding:12px;background:#121b16;margin:10px 0}
+.filter{width:100%;margin-bottom:10px}.categories{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:8px}
+.category{border:1px solid var(--line);border-radius:8px;background:#17221b;overflow:hidden}.category summary{cursor:pointer;list-style:none;padding:10px 12px;font-weight:650;color:var(--ink);display:flex;align-items:center;gap:9px}.category summary::-webkit-details-marker{display:none}.category summary:after{content:'＋';margin-left:auto;color:var(--muted)}.category[open] summary:after{content:'−'}
+.cat-icon{font-size:18px;width:24px;text-align:center}.cat-count{font-size:12px;color:var(--muted);font-weight:400}
+.category-items{max-height:235px;overflow:auto;border-top:1px solid #27382d;padding:6px 9px}
+.pick-item{display:flex;align-items:center;gap:8px;padding:4px 2px;font-size:13px;color:var(--ink);overflow-wrap:anywhere}.pick-item input{accent-color:var(--accent);width:16px;height:16px;padding:0;margin:0;flex:0 0 auto}
+.item-list{margin-top:12px}.item{border:1px solid #35493b;border-radius:9px;padding:10px;margin:8px 0;background:#1b2a20}.item-main{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.item-name{font-weight:650;min-width:150px;flex:1}.stepper{display:flex;align-items:center;gap:4px}.stepper button{padding:3px 9px}.stepper input{width:64px;text-align:center;padding:6px}.item-actions{display:flex;gap:6px}.small{font-size:12px;padding:6px 8px}.nested{margin:10px 0 0 20px;padding-left:12px;border-left:2px solid #56714e}.nested-title{font-size:12px;color:var(--muted);margin:8px 0}
+.danger{color:#f0a89a}.player-head{display:flex;justify-content:space-between;align-items:center;gap:10px}.empty{color:var(--muted);font-size:13px;padding:8px}
+#mods .row{padding:8px 0;border-bottom:1px solid #26372c}
+@media(max-width:620px){header,main{padding:15px}header{align-items:flex-start;flex-direction:column;gap:12px}nav{width:100%}nav button{flex:1}.categories{grid-template-columns:1fr}.item-name{min-width:100%}.nested{margin-left:8px;padding-left:8px}}
+</style>
+</head>
+<body>
+<header class="hero"><h1>DayZ Control</h1><nav><button class="tab active" data-tab="loadouts">Loadouts</button><button class="tab" data-tab="server">Mods &amp; Map</button></nav></header>
+<main>
+<section id="loadouts" class="active">
+<div class="card"><h2>Default loadout</h2><p class="hint">Added to every player alongside mission starting gear.</p><div id="defaultPicker"></div><div id="defaultItems" class="item-list"></div></div>
+<div class="card"><h2>Player overrides</h2><p class="hint">Player-specific items are additive to the default loadout.</p><div class="row"><input id="steamid" placeholder="17-digit Steam64 ID" inputmode="numeric"><button id="addPlayer">Add player</button></div><div id="players"></div></div>
+<p class="hint">Items are grouped by the active mission’s types.xml categories. Containers hold one level of nested cargo; physical slot/cargo compatibility is not validated, so DayZ may warn and reject an incompatible item at runtime.</p>
+<button class="toolbar" id="applyLoadouts">Apply &amp; Restart</button><p id="loadStatus" class="status"></p>
+</section>
+<section id="server">
+<div class="card"><h2>Map</h2><select id="map"></select><p id="mapHint" class="hint"></p></div>
+<div class="card"><h2>Installed mods</h2><p class="hint">Only existing @-folders/symlinks are listed. No Workshop downloader.</p><div id="mods"></div></div>
+<button id="applyServer">Apply &amp; Restart</button><p id="serverStatus" class="status"></p>
+</section>
+</main>
+<script>
+var meta={},config={};
+var categoryOrder=['Weapons','Food','Clothing','Containers','Tools','Explosives','Other'];
+var categoryIcons={Weapons:'⚔️',Food:'🍗',Clothing:'👕',Containers:'🎒',Tools:'🔧',Explosives:'✴️',Other:'📦'};
+async function api(path,opts){var r=await fetch(path,opts);var j=await r.json();if(!r.ok)throw Error(j.error||r.statusText);return j}
+function el(tag,cls,text){var x=document.createElement(tag);if(cls)x.className=cls;if(text!==undefined)x.textContent=text;return x}
+function selectedNames(list){return Array.from(list.querySelectorAll(':scope > .item')).map(function(x){return x.dataset.classname})}
+function renderPicker(hostId,listId,nested){
+ var host=document.getElementById(hostId);host.innerHTML='';host.dataset.listId=listId;
+ var box=el('div','picker'),filter=el('input','filter');filter.type='search';filter.placeholder='Filter items in all categories…';filter.setAttribute('aria-label','Filter item categories');
+ var cats=el('div','categories');box.append(filter,cats);host.append(box);
+ var groups=meta.categories||{};
+ categoryOrder.concat(Object.keys(groups).filter(function(x){return categoryOrder.indexOf(x)<0})).forEach(function(category){
+  var names=groups[category]||[];if(!names.length)return;
+  var details=el('details','category');var summary=el('summary');summary.append(el('span','cat-icon',categoryIcons[category]||'📦'),el('span','',category),el('span','cat-count','('+names.length+')'));
+  var contents=el('div','category-items');
+  names.forEach(function(name){
+   var row=el('label','pick-item'),check=el('input');check.type='checkbox';check.checked=selectedNames(document.getElementById(listId)).indexOf(name)>=0;
+   var text=el('span','',name);row.append(check,text);contents.append(row);
+   check.onchange=function(){var list=document.getElementById(listId),existing=Array.from(list.querySelectorAll(':scope > .item')).find(function(x){return x.dataset.classname===name});
+    if(check.checked&&!existing)addItemRow(listId,{classname:name,count:1},nested);
+    if(!check.checked&&existing)existing.remove();
+   };
+  });
+  details.append(summary,contents);cats.append(details);
+ });
+ filter.oninput=function(){var q=filter.value.trim().toLowerCase();cats.querySelectorAll('.category').forEach(function(d){var rows=Array.from(d.querySelectorAll('.pick-item'));var shown=0;rows.forEach(function(r){var yes=!q||r.textContent.toLowerCase().indexOf(q)>=0;r.hidden=!yes;if(yes)shown++});d.hidden=!!q&&!shown;if(q&&shown)d.open=true;if(!q)d.open=false})};
+}
+function syncPickerForList(listId,hostId){
+ var list=document.getElementById(listId),host=document.getElementById(hostId);
+ if(!list||!host)return;
+ host.querySelectorAll('.pick-item').forEach(function(row){var name=row.lastChild.textContent;var check=row.querySelector('input');check.checked=Array.from(list.querySelectorAll(':scope > .item')).some(function(x){return x.dataset.classname===name})});
+}
+function addItemRow(listId,item,nested){
+ var list=document.getElementById(listId),row=el('div','item');row.dataset.classname=item.classname;row.dataset.nested=nested?'1':'0';
+ var main=el('div','item-main');main.append(el('span','item-name',item.classname));
+ var step=el('div','stepper'),minus=el('button','');minus.type='button';minus.textContent='−';minus.setAttribute('aria-label','Decrease quantity');
+ var count=el('input','');count.type='number';count.min='1';count.max='100';count.value=item.count||1;count.setAttribute('aria-label','Quantity');
+ var plus=el('button','');plus.type='button';plus.textContent='+';plus.setAttribute('aria-label','Increase quantity');
+ minus.onclick=function(){count.value=Math.max(1,(+count.value||1)-1)};plus.onclick=function(){count.value=Math.min(100,(+count.value||1)+1)};
+ step.append(minus,count,plus);main.append(step);
+ var actions=el('div','item-actions');
+ if(!nested){var put=el('button','small','＋ Put inside');put.type='button';actions.append(put)}
+ var remove=el('button','small danger','Remove');remove.type='button';remove.onclick=function(){row.remove();syncAllPickers()};actions.append(remove);main.append(actions);row.append(main);
+ if(!nested){
+  var nestedHost=el('div','nested');var title=el('div','nested-title','INSIDE '+item.classname);var childPicker=el('div');childPicker.id='nestedPicker'+(++pickerSerial);childPicker.hidden=true;var childList=el('div','item-list');childList.id='nestedItems'+pickerSerial;
+  nestedHost.append(title,childPicker,childList);row.append(nestedHost);list.append(row);
+  put.onclick=function(){if(childPicker.hidden){if(!childPicker.dataset.ready){renderPicker(childPicker.id,childList.id,true);childPicker.dataset.ready='1'}childPicker.hidden=false;put.textContent='− Hide picker'}else{childPicker.hidden=true;put.textContent='＋ Put inside'}};
+  (item.contains||[]).forEach(function(child){addItemRow(childList.id,child,true)});
+ }
+ if(!row.isConnected)list.append(row);syncAllPickers();return row
+}
+var pickerSerial=0;
+function syncAllPickers(){document.querySelectorAll('.picker').forEach(function(p){var host=p.parentElement;var listId=host.dataset.listId;
+ if(listId)syncPickerForList(listId,host.id);
+})}
+function readItems(listId){
+ return Array.from(document.getElementById(listId).querySelectorAll(':scope > .item')).map(function(row){
+  var item={classname:row.dataset.classname,count:Math.max(1,Math.min(100,+row.querySelector(':scope > .item-main .stepper input').value||1))};
+  if(row.dataset.nested!=='1'){var children=row.querySelector(':scope > .nested > .item-list');var contains=children?readItems(children.id):[];if(contains.length)item.contains=contains}
+  return item
+ })
+}
+function mountLoadout(hostId,listId,items,nested){renderPicker(hostId,listId,nested);(items||[]).forEach(function(x){addItemRow(listId,x,nested)});syncPickerForList(listId,hostId)}
+function addPlayer(){
+ var id=document.getElementById('steamid').value.trim();if(!/^\d{17}$/.test(id)){alert('Enter a 17-digit Steam64 ID');return}
+ if(config.players[id])return;config.players[id]={items:[]};renderPlayers();document.getElementById('steamid').value=''
+}
+function renderPlayers(){
+ var host=document.getElementById('players');host.innerHTML='';
+ Object.keys(config.players||{}).sort().forEach(function(id){
+  var card=el('div','card'),head=el('div','player-head'),title=el('h2','',id),remove=el('button','small danger','Remove player');
+  remove.onclick=function(){delete config.players[id];renderPlayers()};head.append(title,remove);
+  var picker=el('div');picker.id='picker_'+id;var list=el('div','item-list');list.id='items_'+id;card.append(head,picker,list);host.append(card);
+  mountLoadout(picker.id,list.id,config.players[id].items,false)
+ })
+}
+async function saveLoadouts(){
+ try{var c={default:{items:readItems('defaultItems')},players:{}};Object.keys(config.players||{}).forEach(function(id){c.players[id]={items:readItems('items_'+id)}});
+ await api('/api/loadouts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(c)});
+ config=c;document.getElementById('loadStatus').textContent='Applied and restarted.'
+ }catch(e){document.getElementById('loadStatus').textContent=e.message}
+}
+async function saveServer(){
+ try{var mods={};document.querySelectorAll('[data-mod]').forEach(function(x){mods[x.dataset.mod]=x.value});
+ await api('/api/server',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({map:document.getElementById('map').value,mods:mods})});
+ document.getElementById('serverStatus').textContent='Applied and restarted.'
+ }catch(e){document.getElementById('serverStatus').textContent=e.message}
+}
+document.querySelectorAll('.tab').forEach(function(b){b.onclick=function(){document.querySelectorAll('.tab,section').forEach(function(x){x.classList.remove('active')});b.classList.add('active');document.getElementById(b.dataset.tab).classList.add('active')}});
+document.getElementById('addPlayer').onclick=addPlayer;document.getElementById('applyLoadouts').onclick=saveLoadouts;document.getElementById('applyServer').onclick=saveServer;
+(async function(){
+ try{
+  meta=await api('/api/meta');config=(await api('/api/loadouts')).config;
+  mountLoadout('defaultPicker','defaultItems',config.default.items,false);renderPlayers();
+  var ms=document.getElementById('map');meta.maps.forEach(function(m){var o=el('option','',m.name+(m.installed?'':' — terrain not installed'));o.value=m.name;o.disabled=!m.installed;ms.append(o)});
+  ms.value=meta.map;ms.onchange=function(){document.getElementById('mapHint').textContent=meta.maps.find(function(x){return x.name===ms.value})?.installed?'Terrain installed.':'Terrain not installed.'};
+  var md=document.getElementById('mods');if(!meta.mods.length)md.append(el('p','hint','No @-prefixed mod folders or symlinks found.'));
+  meta.mods.forEach(function(m){var d=el('div','row'),label=el('label','',m),select=el('select');select.dataset.mod=m;
+   [['unused','Unused'],['client','Client mod (-mod)'],['server','Server-only mod (-serverMod)']].forEach(function(v){var o=el('option','',v[1]);o.value=v[0];select.append(o)});d.append(label,select);md.append(d)
+  });
+ }catch(e){document.body.append(el('p','status','Load error: '+e.message))}
+})();
+</script>
+</body>
+</html>

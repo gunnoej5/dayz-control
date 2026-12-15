@@ -15,31 +15,75 @@ lock = threading.Lock()
 
 def load_config():
     return json.loads(LOADOUT.read_text())
-def safe_items(items):
-    if not isinstance(items, list) or len(items) > 100: raise ValueError('items must be a list of at most 100 entries')
-    allowed = set()
+def item_classnames():
+    allowed=set()
     for xml in (ACTIVE_MISSION/'db/types.xml', ACTIVE_MISSION/'db/economy.xml'):
         allowed.update(re.findall(r'<type\s+name="([A-Za-z0-9_]+)"', xml.read_text(errors='replace')))
+    return allowed
+
+def safe_items(items, nested=False):
+    if not isinstance(items, list) or len(items) > 100: raise ValueError('items must be a list of at most 100 entries')
+    allowed=item_classnames()
     clean=[]
     for row in items:
-        name=row.get('classname','') if isinstance(row,dict) else ''
-        count=row.get('count',1) if isinstance(row,dict) else 0
+        if not isinstance(row,dict): raise ValueError('Each item must be an object')
+        name=row.get('classname','')
+        count=row.get('count',1)
         if name not in allowed: raise ValueError('Unknown item classname: '+str(name))
         if not isinstance(count,int) or isinstance(count,bool) or not 1 <= count <= 100: raise ValueError('count must be 1..100')
-        clean.append({'classname':name,'count':count})
+        item={'classname':name,'count':count}
+        contains=row.get('contains',[])
+        if contains:
+            if nested: raise ValueError('Nested containers are limited to one level')
+            item['contains']=safe_items(contains,nested=True)
+        clean.append(item)
     return clean
+
+def item_categories():
+    grouped={}
+    type_file=ACTIVE_MISSION/'db/types.xml'
+    for match in re.finditer(r'<type\s+name="([A-Za-z0-9_]+)"[^>]*>(.*?)</type>',type_file.read_text(errors='replace'),re.S):
+        classname,body=match.groups()
+        category=re.search(r'<category\s+name="([^"]+)"\s*/?>',body)
+        raw=category.group(1).lower() if category else 'other'
+        label={'weapons':'Weapons','food':'Food','clothes':'Clothing','containers':'Containers','tools':'Tools','explosives':'Explosives'}.get(raw,'Other')
+        grouped.setdefault(label,[]).append(classname)
+    for names in grouped.values(): names.sort()
+    for name in item_classnames():
+        if not any(name in values for values in grouped.values()): grouped.setdefault('Other',[]).append(name)
+    grouped.setdefault('Other',[])
+    return {k:sorted(set(v)) for k,v in grouped.items()}
 def script_str(s): return '"'+s.replace('\\','\\\\').replace('"','\\"')+'"'
 def make_generated(cfg):
     lines=[START, '    void DayZControlEquip(PlayerBase player, string steamId)', '    {', '        if (!player) return;']
+    serial=0
+    def emit(items, indent):
+        nonlocal serial
+        for it in items:
+            serial+=1
+            if not it.get('contains'):
+                lines.append(f'{indent}for (int dc_{serial} = 0; dc_{serial} < {it["count"]}; dc_{serial}++) player.GetInventory().CreateInInventory({script_str(it["classname"])});')
+                continue
+            parent=f'dc_parent_{serial}'
+            lines.append(f'{indent}for (int dc_{serial} = 0; dc_{serial} < {it["count"]}; dc_{serial}++)')
+            lines.append(f'{indent}{{')
+            lines.append(f'{indent}    EntityAI {parent} = player.GetInventory().CreateInInventory({script_str(it["classname"])});')
+            lines.append(f'{indent}    if ({parent})')
+            lines.append(f'{indent}    {{')
+            for child in it['contains']:
+                serial+=1
+                lines.append(f'{indent}        for (int dc_{serial} = 0; dc_{serial} < {child["count"]}; dc_{serial}++) {parent}.GetInventory().CreateInInventory({script_str(child["classname"])});')
+            lines.append(f'{indent}    }}')
+            lines.append(f'{indent}}}')
     for group, sid in [('default',None)]+[('players',k) for k in sorted(cfg.get('players',{}))]:
         items=safe_items(cfg['default']['items'] if group=='default' else cfg['players'][sid]['items'])
         if sid is None:
             lines.append('        // Default items apply to everyone; player-specific items are added in addition.')
-            for it in items: lines.append(f'        for (int dc_{len(lines)} = 0; dc_{len(lines)} < {it["count"]}; dc_{len(lines)}++) player.GetInventory().CreateInInventory({script_str(it["classname"])});')
+            emit(items,'        ')
         else:
             lines.append(f'        if (steamId == {script_str(sid)})')
             lines.append('        {')
-            for it in items: lines.append(f'            for (int dc_{len(lines)} = 0; dc_{len(lines)} < {it["count"]}; dc_{len(lines)}++) player.GetInventory().CreateInInventory({script_str(it["classname"])});')
+            emit(items,'            ')
             lines.append('        }')
     lines += ['    }', END]
     return '\n'.join(lines)
@@ -116,7 +160,7 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/':
             data=(ROOT/'static/index.html').read_bytes(); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
         elif path=='/api/loadouts': self.respond({'config':load_config()})
-        elif path=='/api/meta': self.respond({'items':sorted(set(sum([re.findall(r'<type\s+name="([A-Za-z0-9_]+)"', (ACTIVE_MISSION/'db'/x).read_text(errors='replace')) for x in ['types.xml','economy.xml']],[]))),'maps':missions(),'mods':mods(),'map':current_map()})
+        elif path=='/api/meta': self.respond({'items':sorted(item_classnames()),'categories':item_categories(),'maps':missions(),'mods':mods(),'map':current_map()})
         else: self.respond({'error':'not found'},404)
     def do_POST(self):
         try:

@@ -24,9 +24,9 @@ The UI changes restart `dayz-server.service`. The map picker lists mission folde
 
 ## Loadout model
 
-`config/loadout.json` stores `default.items` and per-Steam64 `players.<id>.items`. Each entry is a classname and count, chosen from the active Chernarus mission's `db/types.xml` and `db/economy.xml`. Applying regenerates only the sentinel-delimited block in the mission's `init.c`, backs up the original to `init.c.bak` on first write, and restarts the server.
+`config/loadout.json` stores `default.items` and per-Steam64 `players.<id>.items`. Entries have `classname` and `count` (1–100), with optional `contains` for cargo contents. Classnames are validated against the active mission's `db/types.xml` and `db/economy.xml`. The category picker groups items using each `<type>`'s `<category name="..."/>` in `types.xml`; `clothes` is labeled Clothing, while missing/unknown categories, `lootdispatch`, and economy-only entries appear under Other. Applying regenerates only the sentinel-delimited block in the mission's `init.c`, backs up the original to `init.c.bak` on first write, and restarts the server.
 
-**V1 limitation:** items are flat additions into the player's inventory via `CreateInInventory`; there is no clothing-slot targeting, nested attachments, or gear replacement. Player-specific items are additive to the default items and existing mission starting gear.
+The picker uses collapsible category groups, a global filter, item checkboxes, and quantity steppers. An item may contain a one-level list of items, for example `{"classname":"HikingJacket_Black","count":1,"contains":[{"classname":"Apple","count":1}]}`. Nested children cannot themselves contain items. Cargo/slot compatibility is not validated; the game engine may reject an incompatible combination and report a warning at runtime. Items are additions to player inventory (no clothing-slot targeting or gear replacement). Player-specific items are additive to the default items and existing mission starting gear.
 
 ## Live verification (2026-12-15)
 
@@ -49,6 +49,21 @@ Dec 15 08:58:31 ... DayZServer[575115]: Mission read.
 The `08:56:06` boot loaded the temporary Apple test and is the empirical `GetIdentity()`/generated-script compile proof. The `08:56:49` and `08:57:43` boots are respectively Livonia (`dayzOffline.enoch`) and restored Chernarus (`dayzOffline.chernarusplus`); both printed `Mission read.`. The final `08:58:31` boot is Chernarus with the test item removed. Targeted journal inspection found no script compile/parse error in these boots. Normal vanilla asset warnings and unrelated legacy preset/world warnings may still appear.
 
 Final verified server state: `dayz-server.service` active, `NRestarts=0`, `serverDZ.cfg` template is `dayzOffline.chernarusplus`, and `config/loadout.json` has empty default and player item lists.
+
+## Nested loadout verification (2026-12-15)
+
+Applied a temporary default loadout through the running panel API: one `HikingJacket_Black` containing one `Apple`. The generated Enforce Script uses `EntityAI` for the returned parent and calls `dc_parent_1.GetInventory().CreateInInventory("Apple")` inside the parent entity's inventory. The API compiled and the live server loaded the mission; targeted journal inspection found no generated-block script compile/parse errors. The test loadout was then cleared through the API and the clean mission loaded again.
+
+Relevant journal excerpt:
+
+```text
+Dec 15 09:57:24 dayz-host DayZServer[706924]: Mission read.
+Dec 15 09:58:25 dayz-host DayZServer[708816]: Mission read.
+```
+
+The first boot had the nested test configured; the second is the clean restart. No player connected during this verification, so actual in-world cargo insertion was not observed; the live proof establishes generated-script acceptance and mission load, not a client-side inspection of the spawned jacket. The server's existing unrelated preset/world warnings may still appear.
+
+Final state after verification: `config/loadout.json` is empty, `dayz-server.service` is active with `NRestarts=0`, map remains `dayzOffline.chernarusplus`, and `-mod="@CF;@ZomBerry Admin Tools"` is unchanged.
 
 ## Sakhal and Nasdara (2026-12-15, follow-up)
 
