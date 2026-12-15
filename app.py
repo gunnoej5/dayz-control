@@ -8,16 +8,26 @@ from urllib.parse import urlparse
 ROOT = Path(__file__).resolve().parent
 SERVER = Path('~/gameservers/dayz-server')
 MISSION_ROOT = SERVER / 'mpmissions'
-ACTIVE_MISSION = MISSION_ROOT / 'dayzOffline.chernarusplus'
 LOADOUT = ROOT / 'config/loadout.json'
 START, END = '// >>> DAYZ-CONTROL GENERATED LOADOUT START', '// >>> DAYZ-CONTROL GENERATED LOADOUT END'
 lock = threading.Lock()
 
 def load_config():
     return json.loads(LOADOUT.read_text())
+def active_mission():
+    # Bug history: this was once a hardcoded module-level constant pinned to
+    # Chernarus. Every item/loadout Apply then silently wrote into Chernarus's
+    # init.c regardless of which map the server was actually running - a
+    # per-player loadout applied while e.g. Nasdara was live had zero effect,
+    # with no error anywhere, because the live mission's init.c was never
+    # touched. Fixed 2026-12-15: always resolve the mission folder from the
+    # server's *current* template= map, not a fixed default. Do not
+    # reintroduce a static ACTIVE_MISSION constant.
+    return MISSION_ROOT / current_map()
 def item_classnames():
+    mission=active_mission()
     allowed=set()
-    for xml in (ACTIVE_MISSION/'db/types.xml', ACTIVE_MISSION/'db/economy.xml'):
+    for xml in (mission/'db/types.xml', mission/'db/economy.xml'):
         allowed.update(re.findall(r'<type\s+name="([A-Za-z0-9_]+)"', xml.read_text(errors='replace')))
     return allowed
 
@@ -41,7 +51,7 @@ def safe_items(items, nested=False):
 
 def item_categories():
     grouped={}
-    type_file=ACTIVE_MISSION/'db/types.xml'
+    type_file=active_mission()/'db/types.xml'
     for match in re.finditer(r'<type\s+name="([A-Za-z0-9_]+)"[^>]*>(.*?)</type>',type_file.read_text(errors='replace'),re.S):
         classname,body=match.groups()
         category=re.search(r'<category\s+name="([^"]+)"\s*/?>',body)
@@ -88,7 +98,7 @@ def make_generated(cfg):
     lines += ['    }', END]
     return '\n'.join(lines)
 def apply_loadout(cfg):
-    mission=ACTIVE_MISSION/'init.c'; src=mission.read_text()
+    mission=active_mission()/'init.c'; src=mission.read_text()
     generated=make_generated(cfg)
     if START in src and END in src:
         src=re.sub(re.escape(START)+r'.*?'+re.escape(END),generated,src,flags=re.S)
