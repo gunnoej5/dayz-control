@@ -584,7 +584,7 @@ def _normalize_setting(key,value):
         raise ValueError('World time must be SystemTime or YYYY/MM/DD/HH/MM')
     return value
 
-def _write_server_settings(values):
+def _write_server_settings(values,dry_run=False):
     if not isinstance(values,dict): raise ValueError('settings must be an object')
     if set(values)-SERVER_SETTING_KEYS-{'motd_lines'}: raise ValueError('Request includes a protected or unsupported serverDZ.cfg field')
     motd_lines=_normalize_motd(values['motd_lines']) if 'motd_lines' in values else None
@@ -619,6 +619,7 @@ def _write_server_settings(values):
         else:
             new=new.rstrip()+f'\nmotd[] = {encoded};\n'
     if new==original: return False
+    if dry_run: return True
     _atomic_server_file(path,new)
     return True
 
@@ -708,9 +709,9 @@ def _read_economy():
         items.append(row)
     return {'map':current_map(),'items':items}
 
-def _write_economy(edits):
+def _write_economy(edits,path=None,dry_run=False):
     if not isinstance(edits,list) or len(edits)>5000: raise ValueError('items must be a list')
-    path=_economy_file(); text=path.read_text(errors='strict'); root=ET.fromstring(text)
+    path=Path(path) if path is not None else _economy_file(); text=path.read_text(errors='strict'); root=ET.fromstring(text)
     current={}
     for entry in root.findall('type'):
         name=entry.get('name')
@@ -759,6 +760,7 @@ def _write_economy(edits):
         pieces.extend((text[offset:start],replacement)); offset=end
     pieces.append(text[offset:]); new=''.join(pieces)
     ET.fromstring(new)
+    if dry_run: return True
     _atomic_server_file(path,new)
     return True
 
@@ -776,7 +778,7 @@ def _strip_existing_flag(exec_line, name):
     exec_line = re.sub(r'\s+"'+re.escape(name)+r'=[^"]*"', '', exec_line)
     exec_line = re.sub(r'\s+'+re.escape(name)+r'=\S+', '', exec_line)
     return exec_line
-def apply_server(data):
+def apply_server(data,dry_run=False):
     if 'restart' in data and not isinstance(data['restart'],bool): raise ValueError('restart must be true or false')
     m=data.get('map'); available={x['name'] for x in missions()}
     if m not in available: raise ValueError('Unknown mission')
@@ -799,6 +801,7 @@ def apply_server(data):
     exec_line += _mod_flag('-serverMod', server)
     newunit=utxt[:line.start()]+exec_line+utxt[line.end():]
     changed_cfg=new!=txt; changed_unit=newunit!=utxt; changed=changed_cfg or changed_unit
+    if dry_run: return {'changed':changed,'restarted':False}
     if changed_cfg:
         _write_config_text(cfg,new)
     if changed_unit:
@@ -810,6 +813,34 @@ def apply_server(data):
 
 def _restart_dayz():
     subprocess.run(['systemctl','--user','restart','dayz-server.service'],check=True)
+
+def _apply_configuration(data):
+    if not isinstance(data,dict): raise ValueError('configuration must be an object')
+    restart=data.get('restart',False)
+    if not isinstance(restart,bool): raise ValueError('restart must be true or false')
+    server_data={'map':data.get('map'),'mods':data.get('mods',{}),'restart':False}
+    settings=data.get('settings',{})
+    items=data.get('items',[])
+    if not isinstance(settings,dict): raise ValueError('settings must be an object')
+
+    # Validate every section before writing any of them. Economy edits target
+    # the map selected in this same form, so map switches and loot edits apply
+    # together to the intended mission.
+    apply_server(server_data,dry_run=True)
+    economy_path=MISSION_ROOT/data['map']/'db'/'types.xml'
+    if items:
+        _write_economy(items,path=economy_path,dry_run=True)
+    _write_server_settings(settings,dry_run=True)
+
+    economy_changed=_write_economy(items,path=economy_path) if items else False
+    settings_changed=_write_server_settings(settings) if settings else False
+    server_result=apply_server(server_data)
+    changed=bool(economy_changed or settings_changed or server_result['changed'])
+    if changed and restart: _restart_dayz()
+    return {'changed':changed,'restarted':bool(changed and restart),
+            'server_changed':server_result['changed'],'economy_changed':economy_changed,
+            'settings_changed':settings_changed,'validated':True}
+
 class Handler(BaseHTTPRequestHandler):
     def respond(self,obj,status=200):
         raw=json.dumps(obj).encode(); self.send_response(status); self.send_header('Content-Type','application/json'); self.send_header('Content-Length',str(len(raw))); self.end_headers(); self.wfile.write(raw)
@@ -846,6 +877,8 @@ class Handler(BaseHTTPRequestHandler):
                     apply_loadout(cfg)
                 elif self.path=='/api/server':
                     result={'ok':True,**apply_server(data)}
+                elif self.path=='/api/configuration':
+                    result={'ok':True,**_apply_configuration(data)}
                 elif self.path=='/api/settings':
                     restart=data.get('restart',False)
                     if not isinstance(restart,bool): raise ValueError('restart must be true or false')

@@ -92,7 +92,7 @@ section{display:none}section.active{display:block}.card{background:linear-gradie
 <button class="toolbar" id="applyLoadouts">Apply &amp; Restart</button><p id="loadStatus" class="status"></p>
 </section>
 <section id="server">
-<div class="card"><h2>Map &amp; Mods</h2><p class="hint">Choose the terrain and installed mod flags. Changes can be saved for a later restart or applied immediately.</p></div>
+<div class="card"><h2>Map &amp; Mods</h2><p class="hint">Choose the terrain and installed mod flags. Use the shared apply controls below to save all Server Configuration changes together.</p></div>
 <div class="card"><h2>Map</h2><select id="map"></select><p id="mapHint" class="hint"></p></div>
 <div class="card map-showcase">
  <div class="map-gallery"><img class="map-gallery-main" id="mapGalleryMain" src="/sakhal-frontcover.jpg" alt="Selected DayZ terrain"><div class="map-thumbs" id="mapThumbs" aria-label="Selected map image gallery"></div></div>
@@ -100,19 +100,22 @@ section{display:none}section.active{display:block}.card{background:linear-gradie
 </div>
 <div class="card"><h2>Running Mods</h2><p class="hint">Client/server flags from the current launch config. If the server is offline, these are the mods configured for its next launch.</p><div id="runningMods"><span class="mod-empty">Checking server status…</span></div></div>
 <div class="card"><h2>Available Mods</h2><p class="hint">Installed @-folders/symlinks you can assign. Choices initialize from the running server flags.</p><div id="mods"></div></div>
-<div class="config-actions"><button id="applyServerNext">Apply for next restart</button><button id="applyServerRestart" class="primary">Apply and restart</button></div><p id="serverStatus" class="config-status"></p>
+<p id="serverStatus" class="config-status"></p>
  <div class="card"><h2>Loot Economy · active map types.xml</h2><p class="hint">Edit nominal, minimum, lifetime, and restock values. Changes are validated and saved to the selected map’s types.xml; the loot economy reloads on server restart.</p>
  <p class="economy-muted" id="economyMap">Loading active map economy…</p>
  <div class="row economy-toolbar"><input type="search" id="economySearch" placeholder="Filter by classname…" aria-label="Filter economy item classnames"><select id="economyCategory" aria-label="Filter economy category"><option value="">All categories</option></select><span class="economy-muted" id="economyCount"></span></div>
  <div class="row economy-toolbar"><label for="bulkEconomyField">Bulk-adjust selected</label><select id="bulkEconomyField"><option value="nominal">Nominal</option><option value="min">Minimum</option><option value="lifetime">Lifetime</option><option value="restock">Restock</option></select><input type="number" id="bulkEconomyPercent" value="10" min="-100" max="1000" step="1" aria-label="Bulk adjustment percentage" style="width:100px"><span class="economy-muted">%</span><button id="bulkEconomyApply" type="button">Adjust selected</button><span class="economy-muted" id="economySelectionCount">0 selected</span></div>
  <div class="economy-table-wrap"><table class="economy-table"><thead><tr><th><input type="checkbox" id="selectVisibleEconomy" aria-label="Select visible rows"></th><th>Item</th><th>Nominal</th><th>Min</th><th>Lifetime (s)</th><th>Restock (s)</th></tr></thead><tbody id="economyRows"><tr><td colspan="6" class="economy-muted">Loading economy data…</td></tr></tbody></table></div>
  <div class="row economy-toolbar"><button id="economyPrevious" type="button">Previous</button><span class="economy-muted" id="economyPage">Page 1</span><button id="economyNext" type="button">Next</button><label for="economyPageSize">Rows</label><select id="economyPageSize"><option>50</option><option>100</option><option>200</option></select></div>
- <div class="config-actions"><button id="applyEconomyNext">Apply for next restart</button><button id="applyEconomyRestart" class="primary">Apply and restart</button></div><p id="economyStatus" class="config-status"></p>
+ <p id="economyStatus" class="config-status"></p>
 </div>
 <div class="card"><h2>Server Settings · serverDZ.cfg</h2><p class="hint">Curated editable settings only. Passwords, secrets, and unsupported entries stay private and untouched. Choose whether to save for a later restart or restart now.</p><p class="economy-muted" id="settingsMap">Loading settings…</p>
  <label class="setting-field motd-field"><span>Message of the day · one chat message per line</span><textarea id="motdLines" rows="5" maxlength="16511" placeholder="Welcome to the server&#10;Please read the rules"></textarea></label>
  <p class="hint">DayZ cycles these lines in in-game chat at the MOTD interval below. Leave blank to clear the MOTD.</p><div id="serverSettings"></div>
- <div class="config-actions"><button id="applySettingsNext">Apply for next restart</button><button id="applySettingsRestart" class="primary">Apply and restart</button></div><p id="settingsStatus" class="config-status"></p>
+ <p id="settingsStatus" class="config-status"></p>
+</div>
+<div class="card"><h2>Apply Server Configuration</h2><p class="hint">One action saves all pending map/mod, economy, and server settings changes. If economy edits are pending while changing maps, they are validated and applied to the selected map.</p>
+ <div class="config-actions"><button id="applyAllNext">Apply all for next restart</button><button id="applyAllRestart" class="primary">Apply all and restart</button></div><p id="configurationStatus" class="config-status"></p>
 </div>
 <div class="card"><h2>Recovery snapshots</h2><p class="hint">Each changed config (including saved loadout presets) keeps the five newest <code>.bak</code> versions. Its <code>.orig</code> file is the protected local baseline: upgraded files use the older pre-panel backup when available; otherwise it is captured before the next edit. Restore uses these saved snapshots, not a fresh download from Bohemia. It covers serverDZ.cfg, the launch unit, and the active map plus the map in the saved original config (types.xml/init.c); saved player loadout presets are left alone.</p>
  <div class="restore-actions"><button id="restoreDefaults" class="danger">Restore to Bohemia Defaults</button><button id="restoreDefaultsRestart" class="danger">Restore and restart</button></div><p id="restoreStatus" class="config-status"></p>
@@ -211,12 +214,6 @@ async function saveLoadouts(){
  config=c;document.getElementById('loadStatus').textContent='Applied and restarted.'
  }catch(e){document.getElementById('loadStatus').textContent=e.message}
 }
-async function saveServer(restart){
- try{var mods={};document.querySelectorAll('[data-mod]').forEach(function(x){mods[x.dataset.mod]=x.value});
- var result=await api('/api/server',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({map:document.getElementById('map').value,mods:mods,restart:restart})});
- document.getElementById('serverStatus').textContent=!result.changed?'No configuration changes.':restart?'Applied and restarted.':'Saved for the next restart.';modSelectionsDirty=false;await refreshStatus()
- }catch(e){document.getElementById('serverStatus').textContent=e.message}
-}
 var economyItems=[],economyEdits={},economySelected=new Set(),economyPageIndex=0,serverSettingsFields=[];
 function economyFiltered(){var query=document.getElementById('economySearch').value.trim().toLowerCase(),category=document.getElementById('economyCategory').value;return economyItems.filter(function(item){return (!query||item.classname.toLowerCase().includes(query))&&(!category||item.category===category)})}
 function trackEconomyEdit(item,field,value){item[field]=value;var original=economyItems._original[item.classname][field],edit=economyEdits[item.classname]||(economyEdits[item.classname]={classname:item.classname});if(value===original)delete edit[field];else edit[field]=value;if(Object.keys(edit).length===1)delete economyEdits[item.classname]}
@@ -239,8 +236,24 @@ function renderSettings(data){serverSettingsFields=data.fields||[];document.getE
   input.dataset.setting=field.key;input.dataset.original=Object.prototype.hasOwnProperty.call(data.settings,field.key)?data.settings[field.key]:'';input.value=input.dataset.original;label.append(title,input);grid.append(label)
  });section.append(grid);host.append(section)})}
 async function loadSettings(){renderSettings(await api('/api/settings'))}
-async function saveEconomy(restart){try{if(!Object.keys(economyEdits).length){document.getElementById('economyStatus').textContent='No economy edits to save.';return}var result=await api('/api/economy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items:Object.values(economyEdits),restart:restart})});await loadEconomy();document.getElementById('economyStatus').textContent=result.restarted?'Saved and server restarted.':'Saved for the next restart.';if(result.restarted)await refreshStatus()}catch(e){document.getElementById('economyStatus').textContent=e.message}}
-async function saveSettings(restart){try{var settings={};document.querySelectorAll('[data-setting]').forEach(function(input){if(input.value!==input.dataset.original)settings[input.dataset.setting]=input.value});var motd=document.getElementById('motdLines'),motdLines=motd.value.split(/\r?\n/).filter(function(line){return line.length>0});if(JSON.stringify(motdLines)!==motd.dataset.original)settings.motd_lines=motdLines;if(!Object.keys(settings).length){document.getElementById('settingsStatus').textContent='No server setting changes to save.';return}var result=await api('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({settings:settings,restart:restart})});await loadSettings();document.getElementById('settingsStatus').textContent=result.restarted?'Saved and server restarted.':'Saved for the next restart.';if(result.restarted)await refreshStatus()}catch(e){document.getElementById('settingsStatus').textContent=e.message}}
+function collectServerSettings(){var settings={};document.querySelectorAll('[data-setting]').forEach(function(input){if(input.value!==input.dataset.original)settings[input.dataset.setting]=input.value});var motd=document.getElementById('motdLines'),motdLines=motd.value.split(/\r?\n/).filter(function(line){return line.length>0});if(JSON.stringify(motdLines)!==motd.dataset.original)settings.motd_lines=motdLines;return settings}
+async function applyAllConfiguration(restart){
+ var status=document.getElementById('configurationStatus'),buttons=[document.getElementById('applyAllNext'),document.getElementById('applyAllRestart')];
+ var settings=collectServerSettings(),items=Object.values(economyEdits),map=document.getElementById('map').value,mods={};document.querySelectorAll('[data-mod]').forEach(function(x){mods[x.dataset.mod]=x.value});
+ if(!modSelectionsDirty&&map===meta.map&&!Object.keys(settings).length&&!items.length){status.textContent='No pending Server Configuration changes.';return}
+ buttons.forEach(function(button){button.disabled=true});status.textContent='Validating and applying all Server Configuration changes…';
+ try{
+  var result=await api('/api/configuration',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({map:map,mods:mods,settings:settings,items:items,restart:restart})});
+  modSelectionsDirty=false;meta=await api('/api/meta');document.getElementById('map').value=meta.map;updateMapSelection();
+  await Promise.allSettled([loadSettings(),loadEconomy(),refreshStatus()]);
+  var phase=result.restarted?'applied and server restarted.':'saved for the next restart.';
+  document.getElementById('serverStatus').textContent=result.server_changed?'Map/mod changes '+phase:'No map/mod changes.';
+  document.getElementById('economyStatus').textContent=result.economy_changed?'Economy changes '+phase:'No economy changes.';
+  document.getElementById('settingsStatus').textContent=result.settings_changed?'Server settings '+phase:'No server setting changes.';
+  status.textContent=result.changed?'All pending configuration sections are '+phase:'No configuration changes were needed.';
+ }catch(e){status.textContent='Nothing applied: '+e.message}
+ finally{buttons.forEach(function(button){button.disabled=false})}
+}
 async function restoreDefaults(restart){if(!confirm('Restore the tracked server and active-map files to their saved .orig baselines? This replaces their current contents.'+(restart?' The DayZ server will restart.':' Changes will take effect on the next restart.')))return;var status=document.getElementById('restoreStatus');status.textContent='Restoring saved baselines…';try{var result=await api('/api/restore-defaults',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({restart:restart})});status.textContent=result.changed?'Restored '+result.files.join(', ')+(result.restarted?' and restarted the server.':'. Changes take effect on the next restart.'):'Files already match their saved .orig baselines.';meta=await api('/api/meta');var map=document.getElementById('map');map.value=meta.map;updateMapSelection();syncAvailableModSelections();await Promise.allSettled([loadEconomy(),loadSettings(),refreshStatus()])}catch(e){status.textContent=e.message}}
 var mapShowcases={
  'dayzOffline.chernarusplus':{eyebrow:'CHERNARUS',title:'CHERNARUS — THE NORTHERN PROVINCE',description:'Explore DayZ’s iconic northern province: broad forests, rolling valleys, coastal towns, and abandoned military sites.',details:'Official 2025 topographic map · 1:28,000 scale.',source:'https://store.bistudio.com/products/dayz-chernarus-printed-map-2025-edition',sourceText:'View the official Chernarus map ↗',images:[
@@ -295,9 +308,7 @@ function activateTab(name){document.querySelectorAll('.tab,section').forEach(fun
 document.querySelectorAll('.tab').forEach(function(b){b.onclick=function(){activateTab(b.dataset.tab)}});
 document.getElementById('homeLogo').onclick=function(){activateTab('home')};
 document.getElementById('addPlayer').onclick=function(){addPlayer()};document.getElementById('addKnownPlayer').onclick=function(){var id=document.getElementById('knownPlayers').value;if(id)addPlayer(id)};document.getElementById('applyLoadouts').onclick=saveLoadouts;
-document.getElementById('applyServerNext').onclick=function(){saveServer(false)};document.getElementById('applyServerRestart').onclick=function(){saveServer(true)};
-document.getElementById('applyEconomyNext').onclick=function(){saveEconomy(false)};document.getElementById('applyEconomyRestart').onclick=function(){saveEconomy(true)};
-document.getElementById('applySettingsNext').onclick=function(){saveSettings(false)};document.getElementById('applySettingsRestart').onclick=function(){saveSettings(true)};
+document.getElementById('applyAllNext').onclick=function(){applyAllConfiguration(false)};document.getElementById('applyAllRestart').onclick=function(){applyAllConfiguration(true)};
 document.getElementById('restoreDefaults').onclick=function(){restoreDefaults(false)};document.getElementById('restoreDefaultsRestart').onclick=function(){restoreDefaults(true)};
 document.getElementById('economySearch').oninput=function(){economyPageIndex=0;renderEconomyPage()};document.getElementById('economyCategory').onchange=function(){economyPageIndex=0;renderEconomyPage()};document.getElementById('economyPageSize').onchange=function(){economyPageIndex=0;renderEconomyPage()};document.getElementById('economyPrevious').onclick=function(){economyPageIndex=Math.max(0,economyPageIndex-1);renderEconomyPage()};document.getElementById('economyNext').onclick=function(){economyPageIndex++;renderEconomyPage()};
 document.getElementById('selectVisibleEconomy').onchange=function(){var selected=this.checked;document.querySelectorAll('#economyRows input[type=checkbox]').forEach(function(check){var name=check.closest('tr').querySelector('.economy-class').textContent;if(selected)economySelected.add(name);else economySelected.delete(name);check.checked=selected});updateEconomySelectionCount()};
@@ -392,7 +403,7 @@ refreshStatus();setInterval(refreshStatus,10000);
   meta=await api('/api/meta');config=(await api('/api/loadouts')).config;
   mountLoadout('defaultPicker','defaultItems',config.default.items,false);renderPlayers();await refreshKnownPlayers();
   var ms=document.getElementById('map');meta.maps.forEach(function(m){var o=el('option','',m.name+(m.installed?'':' — terrain not installed'));o.value=m.name;o.disabled=!m.installed;ms.append(o)});
-  ms.value=meta.map;ms.onchange=updateMapSelection;updateMapSelection();
+  ms.value=meta.map;ms.onchange=function(){modSelectionsDirty=true;updateMapSelection()};updateMapSelection();
   var md=document.getElementById('mods');if(!meta.mods.length)md.append(el('p','hint','No @-prefixed mod folders or symlinks found.'));
   meta.mods.forEach(function(m){var d=el('div','row'),label=el('label','',m),select=el('select');select.dataset.mod=m;
    [['unused','Unused'],['client','Client mod (-mod)'],['server','Server-only mod (-serverMod)']].forEach(function(v){var o=el('option','',v[1]);o.value=v[0];select.append(o)});select.onchange=function(){modSelectionsDirty=true};d.append(label,select);md.append(d)
