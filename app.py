@@ -4,7 +4,7 @@ import json, math, mimetypes, os, re, shutil, socket, struct, subprocess, thread
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parent
@@ -51,6 +51,8 @@ SERVER_SETTING_FIELDS = [
 ]
 SERVER_SETTING_KEYS = {field[0] for field in SERVER_SETTING_FIELDS}
 ECONOMY_FIELDS = ('nominal','min','lifetime','restock')
+MESSAGES_DEFAULT = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<messages>\n</messages>\n'
+MESSAGE_TAGS = {'deadline','shutdown','repeat','delay','onconnect','text'}
 
 def load_config():
     if not LOADOUT.exists():
@@ -204,6 +206,65 @@ def missions():
         installed=any(SERVER.glob('addons/worlds_'+suffix+'*.pbo')) or terrain_mod_folder(suffix) is not None
         out.append({'name':p.name,'installed':installed})
     return out
+
+def _mission_dir(name):
+    if not isinstance(name,str) or not re.fullmatch(r'dayzOffline\.[A-Za-z0-9_]+',name):
+        raise ValueError('Invalid mission name')
+    available={entry['name'] for entry in missions()}
+    if name not in available: raise ValueError('Unknown mission')
+    mission=(MISSION_ROOT/name).resolve()
+    if MISSION_ROOT.resolve() not in mission.parents: raise ValueError('Invalid mission path')
+    return mission
+
+def _validate_messages_xml(text):
+    if not isinstance(text,str) or len(text.encode('utf-8'))>65536 or '\x00' in text:
+        raise ValueError('messages.xml must be text no larger than 64 KiB')
+    if re.search(r'<!\s*(?:DOCTYPE|ENTITY)\b',text,re.I):
+        raise ValueError('DTD and entity declarations are not supported')
+    try: root=ET.fromstring(text)
+    except ET.ParseError as exc: raise ValueError('Invalid messages.xml: '+str(exc))
+    if root.tag!='messages': raise ValueError('messages.xml root element must be <messages>')
+    entries=root.findall('message')
+    if len(entries)>64: raise ValueError('messages.xml can contain at most 64 messages')
+    for index,message in enumerate(entries,1):
+        children=list(message)
+        tags=[child.tag for child in children]
+        if not children or any(tag not in MESSAGE_TAGS for tag in tags):
+            raise ValueError(f'Message {index} contains an unsupported or missing field')
+        if tags.count('text')!=1 or len(tags)!=len(set(tags)):
+            raise ValueError(f'Message {index} must contain one <text> and no duplicate fields')
+        for child in children:
+            value=(child.text or '').strip()
+            if child.tag=='text':
+                if not value or len(value)>2048: raise ValueError(f'Message {index} text must be 1–2048 characters')
+            elif child.tag in ('shutdown','onconnect'):
+                if value not in ('0','1'): raise ValueError(f'Message {index} <{child.tag}> must be 0 or 1')
+            elif not re.fullmatch(r'\d{1,7}',value):
+                raise ValueError(f'Message {index} <{child.tag}> must be a whole number of minutes')
+    return root
+
+def _messages_path(mission):
+    base=_mission_dir(mission); path=base/'db'/'messages.xml'
+    if base not in path.resolve().parents: raise ValueError('Mission messages path escapes its mission directory')
+    return path
+
+def _read_messages(mission):
+    path=_messages_path(mission)
+    return {'map':mission,'exists':path.is_file(),'xml':path.read_text(errors='strict') if path.is_file() else MESSAGES_DEFAULT}
+
+def _write_messages(mission,text,dry_run=False):
+    _validate_messages_xml(text)
+    path=_messages_path(mission)
+    if not path.parent.is_dir(): raise ValueError('Mission db directory does not exist')
+    original=path.read_text(errors='strict') if path.is_file() else MESSAGES_DEFAULT
+    if text==original: return False
+    if dry_run: return True
+    if not path.exists():
+        try:
+            with path.open('x',encoding='utf-8') as stream: stream.write(MESSAGES_DEFAULT)
+        except FileExistsError: pass
+    _write_config_text(path,text)
+    return True
 def mods(): return sorted(p.name for p in SERVER.iterdir() if p.name.startswith('@') and (p.is_dir() or p.is_symlink()))
 def _extract_flag(line, flag):
     q = re.search(r'"'+re.escape(flag)+r'=([^"]*)"', line)
@@ -670,7 +731,10 @@ def _default_config_paths():
             original_mission=MISSION_ROOT/match.group(1)
             if original_mission.is_dir(): missions.add(original_mission)
     paths=[SERVER/'serverDZ.cfg',DAYZ_UNIT]
-    for mission in sorted(missions): paths.extend((mission/'db'/'types.xml',mission/'init.c'))
+    for mission in sorted(missions):
+        paths.extend((mission/'db'/'types.xml',mission/'init.c'))
+    for messages in MISSION_ROOT.glob('dayzOffline.*/db/messages.xml'):
+        if messages.is_file() and messages.with_name(messages.name+'.orig').is_file(): paths.append(messages)
     return paths
 
 def _restore_defaults(restart=False):
@@ -823,7 +887,10 @@ def _apply_configuration(data):
     server_data={'map':data.get('map'),'mods':data.get('mods',{}),'restart':False}
     settings=data.get('settings',{})
     items=data.get('items',[])
+    messages_by_mission=data.get('messages_by_mission',{})
     if not isinstance(settings,dict): raise ValueError('settings must be an object')
+    if not isinstance(messages_by_mission,dict) or len(messages_by_mission)>16:
+        raise ValueError('messages_by_mission must be an object with at most 16 missions')
 
     # Validate every section before writing any of them. Economy edits target
     # the map selected in this same form, so map switches and loot edits apply
@@ -833,15 +900,19 @@ def _apply_configuration(data):
     if items:
         _write_economy(items,path=economy_path,dry_run=True)
     _write_server_settings(settings,dry_run=True)
+    for mission,xml in messages_by_mission.items(): _write_messages(mission,xml,dry_run=True)
 
     economy_changed=_write_economy(items,path=economy_path) if items else False
     settings_changed=_write_server_settings(settings) if settings else False
+    messages_changed=[]
+    for mission,xml in messages_by_mission.items():
+        if _write_messages(mission,xml): messages_changed.append(mission)
     server_result=apply_server(server_data)
-    changed=bool(economy_changed or settings_changed or server_result['changed'])
+    changed=bool(economy_changed or settings_changed or messages_changed or server_result['changed'])
     if changed and restart: _restart_dayz()
     return {'changed':changed,'restarted':bool(changed and restart),
             'server_changed':server_result['changed'],'economy_changed':economy_changed,
-            'settings_changed':settings_changed,'validated':True}
+            'settings_changed':settings_changed,'messages_changed':messages_changed,'validated':True}
 
 class Handler(BaseHTTPRequestHandler):
     def respond(self,obj,status=200):
@@ -856,6 +927,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path=='/api/home': self.respond(home_data())
         elif path=='/api/players': self.respond({'players':known_players()})
         elif path=='/api/settings': self.respond(_settings_payload())
+        elif path=='/api/messages':
+            query=parse_qs(urlparse(self.path).query); mission=query.get('map',[current_map()])[0]
+            self.respond(_read_messages(mission))
         elif path=='/api/economy': self.respond(_read_economy())
         else:
             static_root=(ROOT/'static').resolve()
