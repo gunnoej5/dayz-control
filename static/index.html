@@ -5,14 +5,15 @@
 <title>Another DayZ SA Control Plane</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <style>
+@font-face{font-family:'28 Days Later';src:url('/28-days-later.ttf') format('truetype');font-display:swap}
 :root{color-scheme:dark;--bg:#101713;--panel:#18231d;--line:#31453a;--ink:#e7eee8;--muted:#9eafa3;--accent:#b5d79b;--warn:#edbd73;--panel2:#202e25;--glow:#b5d79b22}
 *{box-sizing:border-box}
 /* Keep the supplied landscape visible behind the full page; translucent veils preserve legibility without burying it. */
 body{margin:0;background-color:var(--bg);background-image:radial-gradient(ellipse at 50% -30%,#25392b44 0,#10171355 72%),linear-gradient(180deg,#10171355 0%,#10171377 58%,#101713c4 100%),url('/banner.png');background-size:auto,auto,cover;background-position:center,center,center 25%;background-attachment:fixed,fixed,fixed;background-repeat:no-repeat;color:var(--ink);font:15px system-ui,sans-serif;min-height:100vh}
 header,main,.status-bar-inner{max-width:1100px;margin:auto;padding:22px}
-header{display:flex;align-items:center;justify-content:flex-end;gap:20px;border-bottom:1px solid var(--line);position:relative;min-height:104px}
-.home-logo-link{position:absolute;left:22px;top:50%;transform:translateY(-50%);z-index:2;display:block;width:180px;height:66px}.logo-watermark{display:block;width:100%;height:100%;object-fit:contain;opacity:.94;filter:drop-shadow(0 2px 5px #000a)}.home-logo-link:focus-visible{outline:2px solid var(--accent);outline-offset:4px;border-radius:4px}
-h1{position:absolute;left:50%;transform:translateX(-50%);font-size:24px;margin:0;letter-spacing:.02em;text-align:center;white-space:nowrap;text-shadow:0 2px 8px #000}nav{display:flex;gap:8px;position:relative;z-index:1}
+header{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:14px;border-bottom:1px solid var(--line);position:relative;min-height:104px}
+.home-logo-link{position:relative;z-index:2;display:block;width:min(100%,150px);height:60px;justify-self:start}.logo-watermark{display:block;width:100%;height:100%;object-fit:contain;opacity:.94;filter:drop-shadow(0 2px 5px #000a)}.home-logo-link:focus-visible{outline:2px solid var(--accent);outline-offset:4px;border-radius:4px}
+h1{position:static;transform:none;font-family:'28 Days Later',system-ui,sans-serif;font-size:20px;line-height:1.1;margin:0;letter-spacing:.02em;text-align:center;white-space:nowrap;text-shadow:0 2px 8px #000}nav{display:flex;gap:8px;position:relative;z-index:1;justify-self:end}
 button,select,input{font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:9px}
 button{cursor:pointer;transition:border-color .15s,background .15s,transform .15s}button:hover,.active{border-color:var(--accent);color:var(--accent)}button:hover{background:#293a2e}
 section{display:none}section.active{display:block}.card{background:linear-gradient(145deg,#1a261f,#17221b);border:1px solid var(--line);border-radius:12px;padding:18px;margin:18px 0;box-shadow:0 8px 28px #0002}
@@ -47,7 +48,8 @@ section{display:none}section.active{display:block}.card{background:linear-gradie
 @media(max-width:1100px){.home-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:800px){.home-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:620px){.home-columns{grid-template-columns:1fr}.home-value{font-size:23px}}
-@media(max-width:720px){header,main{padding:15px}header{min-height:148px;align-items:flex-end;justify-content:center;padding-top:74px;gap:12px}.home-logo-link{left:50%;top:10px;transform:translateX(-50%);width:150px;height:56px}h1{top:74px;font-size:20px}nav{width:100%;justify-content:center}nav button{flex:1;max-width:180px}.categories{grid-template-columns:1fr}.item-name{min-width:100%}.nested{margin-left:8px;padding-left:8px}}
+@media(max-width:850px){header{grid-template-columns:1fr;grid-template-rows:50px 28px 42px;min-height:150px;justify-items:center;align-content:center;gap:7px;padding:12px 15px}.home-logo-link{grid-row:1;position:static;transform:none;width:132px;height:50px;justify-self:center}h1{grid-row:2;font-size:18px}nav{grid-row:3;width:100%;justify-content:center}nav button{flex:1;max-width:180px}}
+@media(max-width:720px){header,main{padding:15px}.categories{grid-template-columns:1fr}.item-name{min-width:100%}.nested{margin-left:8px;padding-left:8px}}
 @media(max-width:620px){.map-showcase{grid-template-columns:1fr;gap:18px}.map-gallery{width:min(100%,320px);margin:auto}.map-copy h2{font-size:21px}}
 </style>
 </head>
