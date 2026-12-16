@@ -2,14 +2,6 @@
 
 A lightweight LAN web panel for a DayZ Standalone dedicated server. The backend uses Python's standard library; the frontend is a single static HTML page. The heading uses [28 Days Later by Filmhimmel](https://www.dafont.com/28-days-later.font), listed as free for personal use.
 
-## Current screenshots
-
-Captured from the running app after the centered 28 Days Later header update.
-
-![Home dashboard with server status and statistics](screenshots/home.png)
-
-![Server Configuration showing the selected map and running mods](screenshots/server-configuration.png)
-
 ## Features
 
 - **Home:** server state, map and running mods, host/server resource stats, connection history and daily connection charts.
@@ -24,7 +16,11 @@ Captured from the running app after the centered 28 Days Later header update.
 python3 app.py
 ```
 
-Open `http://<server-host>:9797/` from the LAN. The supplied `systemd/dayz-control.service` can be installed as a user service if desired.
+Open `http://<server-host>:9797/` from the LAN. The supplied `systemd/dayz-control.service` is a template; adjust its working directory for your checkout before installing it as a user service. Set `DAYZ_SERVER_DIR` and `DAYZ_SERVER_UNIT` when the DayZ server files or unit are not under the defaults (`~/gameservers/dayz-server` and `~/.config/systemd/user/dayz-server.service`).
+
+## Local data
+
+Player-specific loadouts are runtime data. `config/loadout.json` is intentionally not tracked; the app starts with an empty configuration when it is absent. `config/loadout.example.json` shows the expected shape.
 
 ## Important
 

@@ -3,8 +3,8 @@ Description=DayZ control panel
 After=network.target
 
 [Service]
-WorkingDirectory=%h/.openclaw/workspace/dayz-control
-ExecStart=/usr/bin/python3 %h/.openclaw/workspace/dayz-control/app.py
+WorkingDirectory=%h/dayz-control
+ExecStart=/usr/bin/python3 %h/dayz-control/app.py
 Restart=on-failure
 RestartSec=5
 

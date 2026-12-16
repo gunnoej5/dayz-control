@@ -1,2 +1,5 @@
 __pycache__/
 *.pyc
+
+# Per-server player identities and loadout data are local runtime state.
+config/loadout.json*

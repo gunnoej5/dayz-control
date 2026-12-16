@@ -8,9 +8,9 @@ from urllib.parse import urlparse
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parent
-SERVER = Path('~/gameservers/dayz-server')
+SERVER = Path(os.environ.get('DAYZ_SERVER_DIR', str(Path.home() / 'gameservers/dayz-server'))).expanduser()
 MISSION_ROOT = SERVER / 'mpmissions'
-DAYZ_UNIT = Path('~/.config/systemd/user/dayz-server.service')
+DAYZ_UNIT = Path(os.environ.get('DAYZ_SERVER_UNIT', str(Path.home() / '.config/systemd/user/dayz-server.service'))).expanduser()
 LOADOUT = ROOT / 'config/loadout.json'
 START, END = '// >>> DAYZ-CONTROL GENERATED LOADOUT START', '// >>> DAYZ-CONTROL GENERATED LOADOUT END'
 lock = threading.Lock()
@@ -53,6 +53,8 @@ SERVER_SETTING_KEYS = {field[0] for field in SERVER_SETTING_FIELDS}
 ECONOMY_FIELDS = ('nominal','min','lifetime','restock')
 
 def load_config():
+    if not LOADOUT.exists():
+        return {'default': {'items': []}, 'players': {}}
     return json.loads(LOADOUT.read_text())
 def active_mission():
     # Bug history: this was once a hardcoded module-level constant pinned to
@@ -209,7 +211,7 @@ def _extract_flag(line, flag):
     u = re.search(re.escape(flag)+r'=(\S+)', line)
     return u.group(1) if u else ''
 def server_status():
-    unit = Path('~/.config/systemd/user/dayz-server.service')
+    unit = DAYZ_UNIT
     line_match = re.search(r'^ExecStart=.*$', unit.read_text(), re.M) if unit.exists() else None
     exec_line = line_match.group(0) if line_match else ''
     client = [x for x in _extract_flag(exec_line, '-mod').split(';') if x]
@@ -225,7 +227,7 @@ def server_status():
         try:
             started=subprocess.run(['ps','-p',pid,'-o','lstart='],capture_output=True,text=True,check=True).stdout.strip()
             process_start=datetime.strptime(started,'%a %b %d %H:%M:%S %Y').astimezone().timestamp()
-            unit=Path('~/.config/systemd/user/dayz-server.service')
+            unit=DAYZ_UNIT
             watch=[SERVER/'serverDZ.cfg',unit,active_mission()/'db'/'types.xml',active_mission()/'init.c']
             restart_pending=any(p.exists() and p.stat().st_mtime>process_start+2 for p in watch)
         except (OSError,ValueError,subprocess.SubprocessError):
@@ -873,6 +875,11 @@ class Handler(BaseHTTPRequestHandler):
                         if not re.fullmatch(r'\d{17}',sid): raise ValueError('Player keys must be 17-digit Steam64 IDs')
                         cfg['players'][sid]={'items':safe_items(v.get('items',[]))}
                     loadout_text=json.dumps(cfg,indent=2)+'\n'
+                    if not LOADOUT.exists():
+                        LOADOUT.parent.mkdir(parents=True,exist_ok=True)
+                        initial=json.dumps({'default':{'items':[]},'players':{}},indent=2)+'\n'
+                        LOADOUT.write_text(initial)
+                        _ensure_original_snapshot(LOADOUT)
                     if LOADOUT.read_text()!=loadout_text: _write_config_text(LOADOUT,loadout_text)
                     apply_loadout(cfg)
                 elif self.path=='/api/server':
