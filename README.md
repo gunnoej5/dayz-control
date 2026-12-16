@@ -22,6 +22,10 @@ Open `http://<server-host>:9797/` from the LAN. The supplied `systemd/dayz-contr
 
 Player-specific loadouts are runtime data. `config/loadout.json` is intentionally not tracked; the app starts with an empty configuration when it is absent. `config/loadout.example.json` shows the expected shape.
 
+## License
+
+The project code is licensed under the MIT License; see [LICENSE](LICENSE). Bundled third-party artwork, game/map imagery, trademarks, and fonts are not relicensed by this project and remain subject to their respective rights and terms.
+
 ## Important
 
 This panel is intended for a trusted LAN. It binds to `0.0.0.0:9797` and has no built-in authentication, so restrict access with the host firewall and do not expose it directly to the internet. Applying a loadout restarts DayZ; configuration changes can either be saved for the next restart or applied with an immediate restart.
