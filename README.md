@@ -2,6 +2,14 @@
 
 A lightweight LAN web panel for a DayZ Standalone dedicated server. The backend uses Python's standard library; the frontend is a single static HTML page. The heading uses [28 Days Later by Filmhimmel](https://www.dafont.com/28-days-later.font), listed as free for personal use.
 
+## Screenshots
+
+These are screenshots of the app populated with synthetic demo data; they do not show a live server or real players.
+
+![Home dashboard with synthetic demo data](screenshots/home.png)
+
+![Server Configuration with synthetic demo data](screenshots/server-configuration.png)
+
 ## Features
 
 - **Home:** server state, map and running mods, host/server resource stats, connection history and daily connection charts.
