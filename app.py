@@ -34,6 +34,7 @@ SERVER_SETTING_FIELDS = [
     ('verifySignatures','Verify signatures','bool','Access',None,None),
     ('forceSameBuild','Require matching build','bool','Access',None,None),
     ('disableVoN','Disable voice chat','bool','Gameplay',None,None),
+    ('enableCfgGameplayFile','Enable mission gameplay settings file','bool','Gameplay',None,None),
     ('vonCodecQuality','Voice quality','int','Gameplay',0,30),
     ('thirdPersonView','Third-person view','int','Gameplay',0,1),
     ('disableCrosshair','Disable crosshair','bool','Gameplay',None,None),
@@ -251,6 +252,43 @@ def _messages_path(mission):
 def _read_messages(mission):
     path=_messages_path(mission)
     return {'map':mission,'exists':path.is_file(),'xml':path.read_text(errors='strict') if path.is_file() else MESSAGES_DEFAULT}
+
+def _gameplay_path(mission):
+    base=_mission_dir(mission); path=base/'cfggameplay.json'
+    if base not in path.resolve().parents: raise ValueError('Mission gameplay path escapes its mission directory')
+    return path
+
+def _validate_gameplay_json(text):
+    if not isinstance(text,str) or len(text.encode('utf-8'))>1048576 or '\x00' in text:
+        raise ValueError('cfggameplay.json must be text no larger than 1 MiB')
+    def unique_object(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result: raise ValueError('cfggameplay.json contains duplicate key: '+key)
+            result[key]=value
+        return result
+    def reject_constant(value): raise ValueError('cfggameplay.json contains invalid numeric value: '+value)
+    try: root=json.loads(text,object_pairs_hook=unique_object,parse_constant=reject_constant)
+    except (json.JSONDecodeError,RecursionError) as exc: raise ValueError('Invalid cfggameplay.json: '+str(exc))
+    if not isinstance(root,dict): raise ValueError('cfggameplay.json root must be a JSON object')
+    if isinstance(root.get('version'),bool) or not isinstance(root.get('version'),int) or root['version']<1:
+        raise ValueError('cfggameplay.json must include a positive integer "version"')
+    return root
+
+def _read_gameplay(mission):
+    path=_gameplay_path(mission)
+    if not path.is_file(): raise ValueError('cfggameplay.json is missing from '+mission)
+    return {'map':mission,'json':path.read_text(errors='strict')}
+
+def _write_gameplay(mission,text,dry_run=False):
+    _validate_gameplay_json(text)
+    path=_gameplay_path(mission)
+    if not path.is_file(): raise ValueError('cfggameplay.json is missing from '+mission)
+    original=path.read_text(errors='strict')
+    if text==original: return False
+    if dry_run: return True
+    _write_config_text(path,text)
+    return True
 
 def _write_messages(mission,text,dry_run=False):
     _validate_messages_xml(text)
@@ -735,6 +773,8 @@ def _default_config_paths():
         paths.extend((mission/'db'/'types.xml',mission/'init.c'))
     for messages in MISSION_ROOT.glob('dayzOffline.*/db/messages.xml'):
         if messages.is_file() and messages.with_name(messages.name+'.orig').is_file(): paths.append(messages)
+    for gameplay in MISSION_ROOT.glob('dayzOffline.*/cfggameplay.json'):
+        if gameplay.is_file() and gameplay.with_name(gameplay.name+'.orig').is_file(): paths.append(gameplay)
     return paths
 
 def _restore_defaults(restart=False):
@@ -888,9 +928,12 @@ def _apply_configuration(data):
     settings=data.get('settings',{})
     items=data.get('items',[])
     messages_by_mission=data.get('messages_by_mission',{})
+    gameplay_by_mission=data.get('gameplay_by_mission',{})
     if not isinstance(settings,dict): raise ValueError('settings must be an object')
     if not isinstance(messages_by_mission,dict) or len(messages_by_mission)>16:
         raise ValueError('messages_by_mission must be an object with at most 16 missions')
+    if not isinstance(gameplay_by_mission,dict) or len(gameplay_by_mission)>16:
+        raise ValueError('gameplay_by_mission must be an object with at most 16 missions')
 
     # Validate every section before writing any of them. Economy edits target
     # the map selected in this same form, so map switches and loot edits apply
@@ -901,18 +944,23 @@ def _apply_configuration(data):
         _write_economy(items,path=economy_path,dry_run=True)
     _write_server_settings(settings,dry_run=True)
     for mission,xml in messages_by_mission.items(): _write_messages(mission,xml,dry_run=True)
+    for mission,gameplay in gameplay_by_mission.items(): _write_gameplay(mission,gameplay,dry_run=True)
 
     economy_changed=_write_economy(items,path=economy_path) if items else False
     settings_changed=_write_server_settings(settings) if settings else False
     messages_changed=[]
     for mission,xml in messages_by_mission.items():
         if _write_messages(mission,xml): messages_changed.append(mission)
+    gameplay_changed=[]
+    for mission,gameplay in gameplay_by_mission.items():
+        if _write_gameplay(mission,gameplay): gameplay_changed.append(mission)
     server_result=apply_server(server_data)
-    changed=bool(economy_changed or settings_changed or messages_changed or server_result['changed'])
+    changed=bool(economy_changed or settings_changed or messages_changed or gameplay_changed or server_result['changed'])
     if changed and restart: _restart_dayz()
     return {'changed':changed,'restarted':bool(changed and restart),
             'server_changed':server_result['changed'],'economy_changed':economy_changed,
-            'settings_changed':settings_changed,'messages_changed':messages_changed,'validated':True}
+            'settings_changed':settings_changed,'messages_changed':messages_changed,
+            'gameplay_changed':gameplay_changed,'validated':True}
 
 class Handler(BaseHTTPRequestHandler):
     def respond(self,obj,status=200):
@@ -930,6 +978,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path=='/api/messages':
             query=parse_qs(urlparse(self.path).query); mission=query.get('map',[current_map()])[0]
             self.respond(_read_messages(mission))
+        elif path=='/api/gameplay':
+            query=parse_qs(urlparse(self.path).query); mission=query.get('map',[current_map()])[0]
+            self.respond(_read_gameplay(mission))
         elif path=='/api/economy': self.respond(_read_economy())
         else:
             static_root=(ROOT/'static').resolve()

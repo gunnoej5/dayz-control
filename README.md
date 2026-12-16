@@ -14,9 +14,9 @@ These are screenshots of the app populated with synthetic demo data; they do not
 
 - **Home:** server state, map and running mods, host/server resource stats, connection history and daily connection charts.
 - **Loadouts:** default and per-player item loadouts, including one level of contained items.
-- **Server Configuration:** map and mod selection, a simplified `types.xml` loot editor, and a curated `serverDZ.cfg` editor with MOTD controls.
+- **Server Configuration:** map and mod selection, a simplified `types.xml` loot editor, curated `serverDZ.cfg` settings/MOTD controls, and per-mission editors for `messages.xml` and `cfggameplay.json`. The gameplay-settings enable flag is explicit because DayZ ignores `cfggameplay.json` unless enabled in `serverDZ.cfg`.
 - **Apply controls:** save configuration for the next restart, or apply everything and restart once. Unsaved page edits are marked and are discarded by reloading.
-- **Recovery:** rotating `.bak` snapshots and a local `.orig` baseline for supported configuration files.
+- **Recovery:** five rotating `.bak` snapshots and a local `.orig` baseline for supported configuration files.
 
 ## Run
 
