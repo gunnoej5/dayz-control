@@ -1,4 +1,6 @@
 import hashlib
+import io
+import json
 import shutil
 import tempfile
 import unittest
@@ -6,7 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 import app
-from instances import InstanceConfig, InstanceRuntime
+from instances import InstanceConfig, InstanceRegistry, InstanceRuntime
 
 
 class FakeService:
@@ -20,6 +22,24 @@ class FakeService:
 
     def daemon_reload(self):
         self.calls.append(("host", "daemon-reload"))
+
+
+class HandlerHarness(app.Handler):
+    def __init__(self, path, body=None, headers=None):
+        self.path = path
+        payload = b"" if body is None else json.dumps(body).encode()
+        self.rfile = io.BytesIO(payload)
+        self.wfile = io.BytesIO()
+        self.headers = dict(headers or {})
+        self.headers.setdefault("Content-Length", str(len(payload)))
+        self.status = None
+        self.response_headers = {}
+
+    def send_response(self, status, message=None): self.status = status
+    def send_header(self, key, value): self.response_headers[key] = value
+    def end_headers(self): pass
+
+    def result(self): return json.loads(self.wfile.getvalue())
 
 
 class InstanceContextTests(unittest.TestCase):
@@ -142,6 +162,114 @@ class InstanceContextTests(unittest.TestCase):
             }, beta)
         self.assertEqual(hashlib.sha256(config_path.read_bytes()).hexdigest(), changed_hash)
         self.assertNotIn(("beta", "restart"), beta.service.calls)
+
+    def test_scoped_http_routes_fleet_alias_rejection_and_sanitized_summary(self):
+        alpha, beta = self.contexts["alpha"], self.contexts["beta"]
+        registry = InstanceRegistry("alpha", (alpha.config, beta.config))
+        with mock.patch.multiple(app, RUNTIMES=self.contexts, DEFAULT_RUNTIME=alpha, REGISTRY=registry):
+            fleet = HandlerHarness("/api/instances")
+            fleet.do_GET()
+            self.assertEqual(fleet.status, 200)
+            rows = fleet.result()["instances"]
+            self.assertEqual({row["id"] for row in rows}, {"alpha", "beta"})
+            self.assertTrue(all("/tmp/" not in json.dumps(row) for row in rows))
+            self.assertTrue(all("mission_ready" in row for row in rows))
+
+            scoped = HandlerHarness("/api/instances/beta/meta")
+            scoped.do_GET()
+            self.assertEqual(scoped.status, 200)
+            self.assertEqual(scoped.result()["instance_id"], "beta")
+            self.assertEqual(scoped.result()["map"], "dayzOffline.nasdara")
+
+            for suffix in ("loadouts", "status", "home", "players", "settings",
+                           "messages?map=dayzOffline.nasdara", "gameplay?map=dayzOffline.nasdara",
+                           "economy"):
+                with self.subTest(route=suffix):
+                    response = HandlerHarness(f"/api/instances/beta/{suffix}")
+                    response.do_GET()
+                    self.assertEqual(response.status, 200, response.wfile.getvalue())
+                    self.assertEqual(response.result()["instance_id"], "beta")
+                    self.assertNotIn(str(beta.config.server_dir), json.dumps(response.result()))
+
+            alias = HandlerHarness("/api/meta")
+            alias.do_GET()
+            self.assertEqual(alias.status, 409)
+            self.assertEqual(alias.result()["code"], "instance_required")
+
+            unknown = HandlerHarness("/api/instances/missing/status")
+            unknown.do_GET()
+            self.assertEqual(unknown.status, 404)
+
+    def test_http_mutations_require_same_origin_target_confirmation_and_revision(self):
+        alpha, beta = self.contexts["alpha"], self.contexts["beta"]
+        registry = InstanceRegistry("alpha", (alpha.config, beta.config))
+        headers = {"Host": "panel.local", "Origin": "http://panel.local",
+                   "X-DayZ-Control": "1"}
+        with mock.patch.multiple(app, RUNTIMES=self.contexts, DEFAULT_RUNTIME=alpha, REGISTRY=registry):
+            cross_origin = HandlerHarness("/api/instances/beta/lifecycle", {"action": "stop",
+                                                "confirm_instance_id": "beta"},
+                                          {**headers, "Origin": "http://evil.local"})
+            cross_origin.do_POST()
+            self.assertEqual(cross_origin.status, 403)
+            self.assertFalse(beta.service.calls)
+
+            wrong_target = HandlerHarness("/api/instances/beta/lifecycle", {"action": "stop",
+                                               "confirm_instance_id": "alpha"}, headers)
+            wrong_target.do_POST()
+            self.assertEqual(wrong_target.status, 400)
+            self.assertFalse(beta.service.calls)
+
+            lifecycle = HandlerHarness("/api/instances/beta/lifecycle", {"action": "restart",
+                                              "confirm_instance_id": "beta"}, headers)
+            lifecycle.do_POST()
+            self.assertEqual(lifecycle.status, 200)
+            self.assertEqual(lifecycle.result()["instance_id"], "beta")
+            self.assertEqual(beta.service.calls[-1], ("beta", "restart"))
+            self.assertNotIn(("alpha", "restart"), alpha.service.calls)
+
+            stale = app._revision_map(beta)
+            beta.config.server_cfg.write_text(beta.config.server_cfg.read_text() + 'description = "external";\n')
+            stale_post = HandlerHarness("/api/instances/beta/configuration", {
+                "map": app.current_map(beta), "settings": {"hostname": "nope"}, "mods": {},
+                "revisions": stale,
+            }, headers)
+            stale_post.do_POST()
+            self.assertEqual(stale_post.status, 409)
+            self.assertEqual(stale_post.result()["code"], "revision_conflict")
+
+    def test_all_scoped_configuration_mutators_pin_to_selected_instance(self):
+        alpha, beta = self.contexts["alpha"], self.contexts["beta"]
+        registry = InstanceRegistry("alpha", (alpha.config, beta.config))
+        headers = {"Host": "panel.local", "Origin": "http://panel.local", "X-DayZ-Control": "1"}
+        mission = app.current_map(beta)
+        before_alpha = self.tree_hash(alpha.config.server_dir.parent)
+        with mock.patch.multiple(app, RUNTIMES=self.contexts, DEFAULT_RUNTIME=alpha, REGISTRY=registry):
+            def post(suffix, body):
+                handler = HandlerHarness(f"/api/instances/beta/{suffix}", body, headers)
+                handler.do_POST()
+                self.assertEqual(handler.status, 200, handler.wfile.getvalue())
+                self.assertEqual(handler.result()["instance_id"], "beta")
+                return handler.result()
+
+            # All edit routes use fresh per-file revisions. Disruptive requests
+            # carry an explicit confirmation bound to beta's ID.
+            post("server", {"map": mission, "mods": {"@Beta": "client"}, "restart": False,
+                            "revisions": app._revision_map(beta, mission)})
+            post("settings", {"settings": {"description": "beta settings"}, "restart": False,
+                              "revisions": app._revision_map(beta, mission)})
+            post("economy", {"items": [{"classname": "Apple", "nominal": 12}], "restart": False,
+                             "revisions": app._revision_map(beta, mission)})
+            post("configuration", {"map": mission, "mods": {}, "settings": {}, "restart": False,
+                                    "revisions": app._revision_map(beta, mission)})
+            post("restore-defaults", {"restart": False,
+                                       "revisions": app._restore_revision_map(beta)})
+            post("loadouts", {"default": {"items": []}, "players": {},
+                               "confirm_instance_id": "beta",
+                               "revisions": app._revision_map(beta, mission)})
+
+        self.assertEqual(self.tree_hash(alpha.config.server_dir.parent), before_alpha)
+        self.assertIn(("beta", "restart"), beta.service.calls)
+        self.assertNotIn(("alpha", "restart"), alpha.service.calls)
 
 
 if __name__ == "__main__":

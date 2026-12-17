@@ -10,7 +10,7 @@ firewall, persistence, or panel deployment has been changed.
 | M0 — test harness and baseline | Complete | 8 standard-library tests pass on synthetic fixtures. |
 | M1 — registry and contexts | Complete | Registry parser, immutable config/runtime types, synthetic example, legacy fallback, and read-only CLI; 14 tests pass. |
 | M2 — explicit-context backend | Complete | Paths, service actions, caches, history, RCon, revisions, and recovery use explicit runtime contexts; 18 synthetic tests pass. |
-| M3 — scoped HTTP and lifecycle | Not started | — |
+| M3 — scoped HTTP and lifecycle | Complete | Scoped v1 GET/POST routes, fleet summary, per-instance lifecycle, mutation protections, and 21 offline tests. |
 | M4 — fleet and instance-aware UI | Not started | — |
 | M5 — runbook and release review | Not started | — |
 
@@ -75,6 +75,21 @@ hash changes while operating on B. All service and RCon calls were fake. Python
 compilation and diff checks passed; the singleton/service-name search returned
 no runtime matches.
 
+M3 command and observed result:
+
+```sh
+python3 -m unittest discover -s tests -v
+python3 -m py_compile app.py instances.py
+git diff --check
+```
+
+Result: **21 tests passed**. The handler harness covers the fleet endpoint, each
+scoped v1 GET, each configuration mutator plus lifecycle, scoped response IDs,
+legacy alias rejection in multi-instance mode, unknown IDs, cross-origin
+rejection, target confirmation, stale revision 409s, and sanitized fleet data.
+The HTTP harness uses in-memory streams; it opens no sockets. No real service
+commands or RCon calls were made.
+
 ## Decisions and deviations
 
 - Development branch: `codex/v2-multi-instance`, in worktree `dayz-control-v2`.
@@ -83,6 +98,5 @@ no runtime matches.
 - Live acceptance gates are pending separate operator authorization.
 - Current M0 test coverage is a characterization subset; full two-instance,
   every-route and concurrency coverage remains assigned to M2/M3.
-- M1 registry is a standalone module; existing app operations still use the V1
-  route surface remains unscoped until M3. The UI still targets the default
-  instance until M4.
+- The UI remains default-instance-only until M4; its current requests do not yet
+  send scoped paths, revision tokens, or the required same-origin header.

@@ -2,12 +2,13 @@
 """Small LAN-only DayZ control panel; Python standard library only."""
 import json, math, mimetypes, os, re, shutil, socket, struct, subprocess, sys, threading, time, zlib
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 import xml.etree.ElementTree as ET
-from instances import InstanceConfig, InstanceRuntime, load_registry, runtime_map
+from instances import InstanceConfig, InstanceRuntime, ServiceFailure, load_registry, runtime_map
 
 ROOT = Path(__file__).resolve().parent
 REGISTRY = load_registry(ROOT)
@@ -370,7 +371,7 @@ def server_status(instance=None):
     pid=props.get('MainPID','0'); restart_pending=False
     if props.get('ActiveState')=='active' and pid.isdigit() and int(pid)>0:
         try:
-            started=subprocess.run(['ps','-p',pid,'-o','lstart='],capture_output=True,text=True,check=True).stdout.strip()
+            started=subprocess.run(['ps','-p',pid,'-o','lstart='],capture_output=True,text=True,check=True,timeout=2).stdout.strip()
             process_start=datetime.strptime(started,'%a %b %d %H:%M:%S %Y').astimezone().timestamp()
             watch=[config.server_cfg,unit,active_mission(ctx)/'db'/'types.xml',active_mission(ctx)/'init.c']
             restart_pending=any(p.exists() and p.stat().st_mtime>process_start+2 for p in watch)
@@ -569,7 +570,7 @@ def home_overview(instance=None):
             for line in Path('/proc/'+pid+'/status').read_text().splitlines():
                 if line.startswith('VmRSS:'):
                     memory_mb=round(int(line.split()[1])/1024,1); break
-            cpu=subprocess.run(['ps','-p',pid,'-o','pcpu='],capture_output=True,text=True,check=True).stdout.strip()
+            cpu=subprocess.run(['ps','-p',pid,'-o','pcpu='],capture_output=True,text=True,check=True,timeout=2).stdout.strip()
             if cpu:
                 # ps reports multithreaded process use as a percentage of one
                 # logical CPU, so normalize against total host capacity.
@@ -1054,79 +1055,248 @@ def _apply_configuration(data,instance=None):
             'settings_changed':settings_changed,'messages_changed':messages_changed,
             'gameplay_changed':gameplay_changed,'validated':True}
 
+def _running_mods(pid):
+    if not isinstance(pid,str) or not pid.isdigit() or int(pid)<1:
+        return None
+    try:
+        args=Path('/proc/'+pid+'/cmdline').read_bytes().split(b'\0')
+        args=[arg.decode('utf-8','replace') for arg in args if arg]
+    except OSError:
+        return None
+    result={'client':[],'server':[]}
+    for index,arg in enumerate(args):
+        for flag,key in (('-mod','client'),('-serverMod','server')):
+            value=''
+            if arg.startswith(flag+'='): value=arg[len(flag)+1:]
+            elif arg==flag and index+1<len(args): value=args[index+1]
+            if value:
+                result[key]=[part for part in value.split(';') if part]
+    return result
+
+def _fleet_row(ctx):
+    config=ctx.config; warnings=[]
+    try:
+        status=server_status(ctx)
+        players=live_players(ctx)
+        logged=latest_logged_metrics(ctx)
+        memory_mb=None; cpu_percent=None
+        pid=status.get('pid','0')
+        if pid.isdigit() and int(pid)>0:
+            try:
+                for line in Path('/proc/'+pid+'/status').read_text().splitlines():
+                    if line.startswith('VmRSS:'):
+                        memory_mb=round(int(line.split()[1])/1024,1); break
+                cpu=subprocess.run(['ps','-p',pid,'-o','pcpu='],capture_output=True,text=True,check=True,timeout=2).stdout.strip()
+                if cpu:
+                    cpu_percent=round(min(100.0,max(0.0,float(cpu)/max(1,os.cpu_count() or 1))),1)
+            except (OSError,ValueError,subprocess.SubprocessError):
+                warnings.append('Process resource metrics unavailable')
+        if not players['available']: warnings.append('Live player and ping metrics unavailable')
+        if config.query_port is None: warnings.append('Query port is unknown; LAN discovery is unverified')
+        if status['state']=='unknown': warnings.append('Service state unavailable')
+        running=_running_mods(pid) if status.get('online') else None
+        return {
+            'id':config.id,'label':config.label,'available':True,
+            'state':status['state'],'substate':status['substate'],'online':status['online'],
+            'pid':status['pid'],'map':status['map'],'map_source':'serverDZ.cfg (configured)',
+            'mission_ready':None,'mission_ready_reason':'Not verified by the control panel',
+            'configured_mods':{'client':status['mods_client'],'server':status['mods_server']},
+            'running_mods':running,
+            'restart_pending':status['restart_pending'],
+            'players':{'count':players['count'],'avg_ping_ms':players['avg_ping_ms'],
+                       'max_ping_ms':players['max_ping_ms'],'available':players['available']},
+            'resources':{'cpu_percent_host_capacity':cpu_percent,
+                         'rss_mb':memory_mb,'dayz_logged_memory_mb':logged['memory_mb'],
+                         'fps':logged['fps'],'scope':'process'},
+            'endpoints':{'game_udp_port':config.game_port,'query_udp_port':config.query_port,
+                         'rcon_port':'loopback-only'},
+            'warnings':warnings,
+        }
+    except Exception:
+        return {'id':config.id,'label':config.label,'available':False,'state':'unknown',
+                'online':False,'players':{'count':None,'avg_ping_ms':None,'max_ping_ms':None,'available':False},
+                'resources':{'cpu_percent_host_capacity':None,'rss_mb':None,'dayz_logged_memory_mb':None,
+                             'fps':None,'scope':'process'},
+                'endpoints':{'game_udp_port':config.game_port,'query_udp_port':config.query_port,
+                             'rcon_port':'loopback-only'},
+                'warnings':['Status collection failed']}
+
+def fleet_overview():
+    runtimes=list(RUNTIMES.values())
+    if not runtimes:
+        return {'default_instance_id':REGISTRY.default_instance_id,'instances':[]}
+    with ThreadPoolExecutor(max_workers=min(8,len(runtimes))) as pool:
+        rows=list(pool.map(_fleet_row,runtimes))
+    return {'default_instance_id':REGISTRY.default_instance_id,'instances':rows}
+
+class RequestFailure(Exception):
+    def __init__(self,message,status,code=None):
+        super().__init__(message); self.status=status; self.code=code
+
 class Handler(BaseHTTPRequestHandler):
-    def respond(self,obj,status=200):
-        raw=json.dumps(obj).encode(); self.send_response(status); self.send_header('Content-Type','application/json'); self.send_header('Content-Length',str(len(raw))); self.end_headers(); self.wfile.write(raw)
-    def do_GET(self):
-        ctx=DEFAULT_RUNTIME
-        path=urlparse(self.path).path
-        if path=='/':
-            data=(ROOT/'static/index.html').read_bytes(); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
-        elif path=='/api/loadouts': self.respond({'config':load_config(ctx),'revision':_file_revision(ctx.config.loadout_file)})
-        elif path=='/api/meta': self.respond({'items':sorted(item_classnames(ctx)),'categories':item_categories(ctx),'maps':missions(ctx),'mods':mods(ctx),'map':current_map(ctx),'revisions':_revision_map(ctx)})
-        elif path=='/api/status': self.respond(server_status(ctx))
-        elif path=='/api/home': self.respond(home_data(ctx))
-        elif path=='/api/players': self.respond({'players':known_players(ctx)})
-        elif path=='/api/settings': self.respond(_settings_payload(ctx))
-        elif path=='/api/messages':
-            query=parse_qs(urlparse(self.path).query); mission=query.get('map',[current_map(ctx)])[0]
-            self.respond(_read_messages(mission,ctx))
-        elif path=='/api/gameplay':
-            query=parse_qs(urlparse(self.path).query); mission=query.get('map',[current_map(ctx)])[0]
-            self.respond(_read_gameplay(mission,ctx))
-        elif path=='/api/economy': self.respond(_read_economy(ctx))
+    max_body_bytes=2*1024*1024
+
+    def respond(self,obj,status=200,instance_id=None):
+        if instance_id and isinstance(obj,dict): obj={**obj,'instance_id':instance_id}
+        raw=json.dumps(obj,separators=(',',':')).encode()
+        self.send_response(status); self.send_header('Content-Type','application/json; charset=utf-8')
+        self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(raw)))
+        self.end_headers(); self.wfile.write(raw)
+
+    def _error(self,error):
+        if isinstance(error,RequestFailure):
+            self.respond({'error':str(error),'code':error.code},error.status)
+        elif isinstance(error,RevisionConflict):
+            self.respond({'error':str(error),'code':'revision_conflict'},409)
+        elif isinstance(error,KeyError):
+            self.respond({'error':'Unknown server instance','code':'instance_not_found'},404)
+        elif isinstance(error,ValueError):
+            self.respond({'error':str(error),'code':'invalid_request'},400)
+        elif isinstance(error,ServiceFailure):
+            self.respond({'error':str(error),'code':'service_unavailable'},503)
         else:
-            static_root=(ROOT/'static').resolve()
-            candidate=(static_root/path.lstrip('/')).resolve()
-            if candidate.is_file() and static_root in candidate.parents:
-                ctype=mimetypes.guess_type(str(candidate))[0] or 'application/octet-stream'
-                data=candidate.read_bytes(); self.send_response(200); self.send_header('Content-Type',ctype); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
-            else:
-                self.respond({'error':'not found'},404)
-    def do_POST(self):
+            self.respond({'error':'Request failed','code':'internal_error'},500)
+
+    def _target(self,method):
+        path=urlparse(self.path).path
+        if path=='/api/instances' and method=='GET': return None,'fleet',True
+        if path.startswith('/api/instances/'):
+            pieces=path.strip('/').split('/')
+            if len(pieces)!=4 or pieces[0:2]!=['api','instances']:
+                raise RequestFailure('Invalid instance route',404,'not_found')
+            instance_id,suffix=pieces[2],pieces[3]
+            ctx=RUNTIMES.get(instance_id)
+            if ctx is None: raise RequestFailure('Unknown server instance',404,'instance_not_found')
+            return ctx,suffix,True
+        if path.startswith('/api/'):
+            if len(RUNTIMES)!=1:
+                raise RequestFailure('Select an instance in the request path',409,'instance_required')
+            return DEFAULT_RUNTIME,path[len('/api/'):],False
+        return None,None,False
+
+    def _json_body(self):
+        try: length=int(self.headers.get('Content-Length','0'))
+        except ValueError: raise RequestFailure('Invalid Content-Length',400,'invalid_request')
+        if length<1:
+            raise RequestFailure('A JSON request body is required',400,'invalid_json')
+        if length>self.max_body_bytes:
+            raise RequestFailure('Request body exceeds 2 MiB',413,'body_too_large')
+        try: data=json.loads(self.rfile.read(length))
+        except (json.JSONDecodeError,UnicodeError): raise RequestFailure('Request body must be valid JSON',400,'invalid_json')
+        if not isinstance(data,dict): raise RequestFailure('Request body must be a JSON object',400,'invalid_json')
+        return data
+
+    def _verify_same_origin(self):
+        if self.headers.get('X-DayZ-Control')!='1':
+            raise RequestFailure('Required application request header is missing',403,'request_forbidden')
+        origin=self.headers.get('Origin'); host=self.headers.get('Host','')
+        if not origin or urlparse(origin).netloc.casefold()!=host.casefold():
+            raise RequestFailure('Cross-origin mutation rejected',403,'request_forbidden')
+
+    @staticmethod
+    def _confirm(data,ctx):
+        if data.get('confirm_instance_id')!=ctx.config.id:
+            raise RequestFailure('Confirmation must identify the target instance',400,'confirmation_required')
+
+    def do_GET(self):
+        path=urlparse(self.path).path
         try:
-            ctx=DEFAULT_RUNTIME
-            data=json.loads(self.rfile.read(int(self.headers.get('Content-Length','0'))))
+            if path=='/':
+                data=(ROOT/'static/index.html').read_bytes()
+                self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8')
+                self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(data)))
+                self.end_headers(); self.wfile.write(data); return
+            ctx,suffix,scoped=self._target('GET')
+            if suffix=='fleet': return self.respond(fleet_overview())
+            if ctx is None:
+                static_root=(ROOT/'static').resolve(); candidate=(static_root/path.lstrip('/')).resolve()
+                if candidate.is_file() and static_root in candidate.parents:
+                    ctype=mimetypes.guess_type(str(candidate))[0] or 'application/octet-stream'; data=candidate.read_bytes()
+                    self.send_response(200); self.send_header('Content-Type',ctype); self.send_header('Cache-Control','no-store')
+                    self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data); return
+                return self.respond({'error':'not found','code':'not_found'},404)
+            query=parse_qs(urlparse(self.path).query)
+            if suffix=='loadouts': result={'config':load_config(ctx),'revision':_file_revision(ctx.config.loadout_file)}
+            elif suffix=='meta': result={'items':sorted(item_classnames(ctx)),'categories':item_categories(ctx),'maps':missions(ctx),'mods':mods(ctx),'map':current_map(ctx),'revisions':_revision_map(ctx)}
+            elif suffix=='status': result=server_status(ctx)
+            elif suffix=='home': result=home_data(ctx)
+            elif suffix=='players': result={'players':known_players(ctx)}
+            elif suffix=='settings': result=_settings_payload(ctx)
+            elif suffix=='messages':
+                mission=query.get('map',[current_map(ctx)])[0]; result=_read_messages(mission,ctx)
+            elif suffix=='gameplay':
+                mission=query.get('map',[current_map(ctx)])[0]; result=_read_gameplay(mission,ctx)
+            elif suffix=='economy': result=_read_economy(ctx)
+            else: return self.respond({'error':'not found','code':'not_found'},404)
+            self.respond(result,instance_id=ctx.config.id if scoped else None)
+        except Exception as error: self._error(error)
+
+    def do_POST(self):
+        scoped=False; ctx=None
+        try:
+            self._verify_same_origin()
+            ctx,suffix,scoped=self._target('POST')
+            if ctx is None: raise RequestFailure('Unknown API route',404,'not_found')
+            data=self._json_body()
             with ctx.mutation_lock:
-                if self.path=='/api/loadouts':
+                if suffix=='lifecycle':
+                    self._confirm(data,ctx); action=data.get('action')
+                    if action not in {'start','stop','restart'}:
+                        raise ValueError('action must be start, stop, or restart')
+                    players=live_players(ctx)
+                    ctx.service.run(ctx.config,action)
+                    result={'ok':True,'requested_action':action,'command_completed':True,
+                            'mission_ready':None,'players':{'count':players['count'],'available':players['available']},
+                            'message':'systemd accepted the action; mission readiness is not yet verified'}
+                elif suffix=='loadouts':
+                    self._confirm(data,ctx)
                     _require_revisions(data.get('revisions'),_revision_map(ctx),['loadout_file'])
                     cfg={'default':{'items':safe_items(data.get('default',{}).get('items',[]),instance=ctx)},'players':{}}
-                    for sid,v in data.get('players',{}).items():
-                        if not re.fullmatch(r'\d{17}',sid): raise ValueError('Player keys must be 17-digit Steam64 IDs')
+                    players_cfg=data.get('players',{})
+                    if not isinstance(players_cfg,dict): raise ValueError('players must be an object')
+                    for sid,v in players_cfg.items():
+                        if not isinstance(sid,str) or not re.fullmatch(r'\d{17}',sid): raise ValueError('Player keys must be 17-digit Steam64 IDs')
+                        if not isinstance(v,dict): raise ValueError('Player loadout must be an object')
                         cfg['players'][sid]={'items':safe_items(v.get('items',[]),instance=ctx)}
-                    loadout_text=json.dumps(cfg,indent=2)+'\n'
-                    loadout=ctx.config.loadout_file
+                    loadout_text=json.dumps(cfg,indent=2)+'\n'; loadout=ctx.config.loadout_file
                     if not loadout.exists():
                         loadout.parent.mkdir(parents=True,exist_ok=True)
-                        initial=json.dumps({'default':{'items':[]},'players':{}},indent=2)+'\n'
-                        loadout.write_text(initial)
+                        loadout.write_text(json.dumps({'default':{'items':[]},'players':{}},indent=2)+'\n')
                         _ensure_original_snapshot(loadout)
                     if loadout.read_text()!=loadout_text: _write_config_text(loadout,loadout_text,ctx)
-                    apply_loadout(cfg,ctx)
-                elif self.path=='/api/server':
+                    apply_loadout(cfg,ctx); result={'ok':True,'changed':True,'restarted':True}
+                elif suffix=='server':
+                    if data.get('restart',True): self._confirm(data,ctx)
                     result={'ok':True,**apply_server(data,instance=ctx)}
-                elif self.path=='/api/configuration':
+                elif suffix=='configuration':
+                    if data.get('restart',False): self._confirm(data,ctx)
                     result={'ok':True,**_apply_configuration(data,ctx)}
-                elif self.path=='/api/settings':
+                elif suffix=='settings':
                     restart=data.get('restart',False)
                     if not isinstance(restart,bool): raise ValueError('restart must be true or false')
+                    if restart: self._confirm(data,ctx)
                     _require_revisions(data.get('revisions'),_revision_map(ctx),['serverDZ.cfg'])
                     changed=_write_server_settings(data.get('settings',{}),instance=ctx)
                     if changed and restart: _restart_dayz(ctx)
                     result={'ok':True,'changed':changed,'restarted':bool(changed and restart)}
-                elif self.path=='/api/restore-defaults':
-                    result={'ok':True,**_restore_defaults(data.get('restart',False),ctx,data.get('revisions'))}
-                elif self.path=='/api/economy':
+                elif suffix=='restore-defaults':
                     restart=data.get('restart',False)
                     if not isinstance(restart,bool): raise ValueError('restart must be true or false')
+                    if restart: self._confirm(data,ctx)
+                    result={'ok':True,**_restore_defaults(restart,ctx,data.get('revisions'))}
+                elif suffix=='economy':
+                    restart=data.get('restart',False)
+                    if not isinstance(restart,bool): raise ValueError('restart must be true or false')
+                    if restart: self._confirm(data,ctx)
                     mission=current_map(ctx)
                     _require_revisions(data.get('revisions'),_revision_map(ctx,mission),['types.xml:'+mission])
                     changed=_write_economy(data.get('items',[]),instance=ctx)
                     if changed and restart: _restart_dayz(ctx)
                     result={'ok':True,'changed':changed,'restarted':bool(changed and restart)}
-                else: return self.respond({'error':'not found'},404)
-            self.respond(locals().get('result',{'ok':True}))
-        except Exception as e: self.respond({'error':str(e)},400)
+                else: raise RequestFailure('Unknown API route',404,'not_found')
+            self.respond(result,instance_id=ctx.config.id if scoped else None)
+        except Exception as error: self._error(error)
+
     def log_message(self,*args): pass
 if __name__=='__main__':
     if sys.argv[1:] == ['--validate-instances']:
