@@ -12,7 +12,7 @@ firewall, persistence, or panel deployment has been changed.
 | M2 — explicit-context backend | Complete | Paths, service actions, caches, history, RCon, revisions, and recovery use explicit runtime contexts; 18 synthetic tests pass. |
 | M3 — scoped HTTP and lifecycle | Complete | Scoped v1 GET/POST routes, fleet summary, per-instance lifecycle, mutation protections, and 21 offline tests. |
 | M4 — fleet and instance-aware UI | Implemented; browser gate unverified | Fleet/selector, instance-bound drafts and pollers, scoped API calls, and selected-map economy support are present. 22 offline tests pass; direct browser navigation to local fixture was blocked by managed-browser policy. |
-| M5 — runbook and release review | Not started | — |
+| M5 — runbook and release review | Complete; live acceptance pending | Operator provisioning, port, migration, rollback, and release gates documented. Full offline checks and tracked-file review recorded below. |
 
 ## Baseline route inventory
 
@@ -134,8 +134,22 @@ after a later authorized deployment):
 - Registry schema and runtime design remain as specified in
   `V2-MULTI-INSTANCE-SPEC.md`.
 - Live acceptance gates are pending separate operator authorization.
-- Current M0 test coverage is a characterization subset; full two-instance,
-  every-route and concurrency coverage remains assigned to M2/M3.
+- The validator checks registry structure and declared reservations only; it
+  does not inspect host sockets or prove declared service/config values match
+  live files. The runbook requires operator verification before provisioning.
 - Browser-driven interaction is not yet verified because the managed browser
   blocked the disposable localhost fixture; the exact manual acceptance steps
   above remain outstanding.
+
+## M5 release review
+
+- Added [`V2-OPERATIONS-RUNBOOK.md`](V2-OPERATIONS-RUNBOOK.md) with private
+  registry setup, port/unit checks, staged migration, release gates and rollback.
+- README now distinguishes implemented code from accepted/released behavior and
+  links the specification, handoff, status evidence and runbook.
+- The automated suite remains synthetic and offline. Browser, live service,
+  LAN-browser discovery, joins, resource capacity and reboot recovery are not
+  verified. Do not call V2 released until the operator-approved gates in the
+  specification are completed.
+- No live DayZ files, services, persistence, firewall, or panel deployment
+  were changed. No credentials, runtime registry or live player IDs were added.

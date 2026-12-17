@@ -18,12 +18,33 @@ These are screenshots of the app populated with synthetic demo data; they do not
 - **Apply controls:** save configuration for the next restart, or apply everything and restart once. Unsaved page edits are marked and are discarded by reloading.
 - **Recovery:** five rotating `.bak` snapshots and a local `.orig` baseline for supported configuration files.
 
-## Next release: multi-instance support
+## V2 multi-instance implementation
 
-Planning documents (not implemented features):
+The development branch now contains an instance registry, isolated per-server
+backend contexts, scoped APIs, a fleet view and an instance selector. With no
+`config/instances.json`, the manager retains the single-instance V1 path
+fallback. An invalid registry fails closed. Registry values are local path and
+port references—not passwords—and `config/instances.json` is ignored by Git.
+Start from the synthetic example only as a schema reference; its `/tmp` paths
+are not install instructions.
+
+Validate a local registry without contacting services or changing files:
+
+```sh
+python3 app.py --validate-instances
+```
+
+This validates registry structure and reservations, not host socket availability,
+actual DayZ query behavior, mission readiness, or LAN discovery. See the
+[multi-instance operations runbook](docs/V2-OPERATIONS-RUNBOOK.md) before
+provisioning. Do not call V2 released until the operator-approved two-server
+LAN discovery, join, isolation, resource and reboot gates are completed.
+
+Implementation details:
 
 - [V2 multi-instance specification](docs/V2-MULTI-INSTANCE-SPEC.md)
 - [Coding-model handoff and milestones](docs/V2-CODING-HANDOFF.md)
+- [V2 implementation status and evidence](docs/V2-IMPLEMENTATION-STATUS.md)
 
 ## Run
 
