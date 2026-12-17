@@ -8,7 +8,7 @@ firewall, persistence, or panel deployment has been changed.
 | Milestone | State | Evidence |
 |---|---|---|
 | M0 — test harness and baseline | Complete | 8 standard-library tests pass on synthetic fixtures. |
-| M1 — registry and contexts | Not started | — |
+| M1 — registry and contexts | Complete | Registry parser, immutable config/runtime types, synthetic example, legacy fallback, and read-only CLI; 14 tests pass. |
 | M2 — explicit-context backend | Not started | — |
 | M3 — scoped HTTP and lifecycle | Not started | — |
 | M4 — fleet and instance-aware UI | Not started | — |
@@ -42,6 +42,22 @@ shared-configuration restart counts, five-version backup rotation with stable
 `.orig`, and import guard. Service calls in apply tests are mocked; all paths
 are temporary. The suite performs no network operation.
 
+M1 commands and observed results:
+
+```sh
+python3 -m unittest discover -s tests -v
+python3 -m py_compile app.py instances.py
+python3 app.py --validate-instances
+git diff --check
+```
+
+Result: **14 tests passed**, syntax compilation passed, and whitespace check
+passed. CLI output in this checkout was `Valid legacy fallback: 1 instance(s)`
+with the current service unit name and query port reported as unknown. The CLI
+only resolves the configured unit-file reference to derive its service name and
+port; it does not execute systemctl, contact RCon, or write files. The synthetic
+example validates as two separate instances.
+
 ## Decisions and deviations
 
 - Development branch: `codex/v2-multi-instance`, in worktree `dayz-control-v2`.
@@ -50,3 +66,6 @@ are temporary. The suite performs no network operation.
 - Live acceptance gates are pending separate operator authorization.
 - Current M0 test coverage is a characterization subset; full two-instance,
   every-route and concurrency coverage remains assigned to M2/M3.
+- M1 registry is a standalone module; existing app operations still use the V1
+  singleton globals until the explicit-context refactor in M2. The web UI/API
+  does not yet expose instances.

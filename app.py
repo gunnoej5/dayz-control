@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Small LAN-only DayZ control panel; Python standard library only."""
-import json, math, mimetypes, os, re, shutil, socket, struct, subprocess, threading, time, zlib
+import json, math, mimetypes, os, re, shutil, socket, struct, subprocess, sys, threading, time, zlib
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -1030,6 +1030,9 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e: self.respond({'error':str(e)},400)
     def log_message(self,*args): pass
 if __name__=='__main__':
+    if sys.argv[1:] == ['--validate-instances']:
+        from instances import validate_cli
+        raise SystemExit(validate_cli(ROOT))
     os.chdir(ROOT); print('DayZ control listening on 0.0.0.0:9797',flush=True)
     def sample_home_periodically():
         while True:

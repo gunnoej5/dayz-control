@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "default_instance_id": "alpha",
+  "instances": [
+    {
+      "id": "alpha",
+      "label": "Synthetic Alpha",
+      "server_dir": "/tmp/dayz-v2-synthetic/alpha/server",
+      "unit_name": "dayz-server@alpha.service",
+      "unit_file": "/tmp/dayz-v2-synthetic/units/dayz-server@alpha.service",
+      "profiles_dir": "/tmp/dayz-v2-synthetic/alpha/profiles",
+      "loadout_file": "/tmp/dayz-v2-synthetic/alpha/control/loadout.json",
+      "game_port": 2302,
+      "reserved_game_udp": [2302, 2306],
+      "query_port": 27016,
+      "rcon_port": 28016,
+      "rcon_secret_file": "/tmp/dayz-v2-synthetic/alpha/profiles/dayz-control-rcon.secret"
+    },
+    {
+      "id": "beta",
+      "label": "Synthetic Beta",
+      "server_dir": "/tmp/dayz-v2-synthetic/beta/server",
+      "unit_name": "dayz-server@beta.service",
+      "unit_file": "/tmp/dayz-v2-synthetic/units/dayz-server@beta.service",
+      "profiles_dir": "/tmp/dayz-v2-synthetic/beta/profiles",
+      "loadout_file": "/tmp/dayz-v2-synthetic/beta/control/loadout.json",
+      "game_port": 2402,
+      "reserved_game_udp": [2402, 2406],
+      "query_port": 27026,
+      "rcon_port": 28026,
+      "rcon_secret_file": "/tmp/dayz-v2-synthetic/beta/profiles/dayz-control-rcon.secret"
+    }
+  ]
+}
