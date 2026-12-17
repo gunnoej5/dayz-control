@@ -153,3 +153,15 @@ after a later authorized deployment):
   specification are completed.
 - No live DayZ files, services, persistence, firewall, or panel deployment
   were changed. No credentials, runtime registry or live player IDs were added.
+
+## Local demo
+
+`python3 demo.py` starts a loopback-only server on `127.0.0.1:9798` using
+temporary Alpha/Beta fixture trees, fake systemd state, and fake RCon player
+responses. Configuration and lifecycle controls are safe to exercise because
+they cannot reach real services and write only inside the temporary tree. Ctrl-C
+stops the server and removes that tree. A smoke run on port 19879 returned HTTP
+200 for `/`, `/api/instances`, `/api/instances/alpha/meta`, the selected-map
+Beta economy route, and Alpha home data; fixture fleet IDs, map, item and
+synthetic player counts matched expectations. This API smoke check does not
+replace the browser interaction checklist above.

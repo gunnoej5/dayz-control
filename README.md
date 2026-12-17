@@ -54,6 +54,23 @@ python3 app.py
 
 Open `http://<server-host>:9797/` from the LAN. The supplied `systemd/dayz-control.service` is a template; adjust its working directory for your checkout before installing it as a user service. Set `DAYZ_SERVER_DIR` and `DAYZ_SERVER_UNIT` when the DayZ server files or unit are not under the defaults (`~/gameservers/dayz-server` and `~/.config/systemd/user/dayz-server.service`).
 
+### Local synthetic demo
+
+To preview V2 without a DayZ install or changing any configured server:
+
+```sh
+python3 demo.py
+```
+
+Open `http://127.0.0.1:9798/`. The demo binds to loopback, creates temporary
+Alpha/Beta fixture trees, and replaces systemd and RCon with fake adapters.
+Configuration edits and lifecycle buttons affect only those fixtures. Press
+Ctrl-C to stop it; temporary data is removed automatically. To view a demo
+running on another host, use an SSH local port forward, for example
+`ssh -L 9798:127.0.0.1:9798 <user>@<host>`, then open the same loopback URL in
+your browser. Do not change the bind address to expose this unauthenticated
+demo to a network.
+
 ## Local data
 
 Player-specific loadouts are runtime data. `config/loadout.json` is intentionally not tracked; the app starts with an empty configuration when it is absent. `config/loadout.example.json` shows the expected shape.
