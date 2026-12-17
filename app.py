@@ -870,11 +870,12 @@ def _restore_defaults(restart=False,instance=None,revisions=None):
     return {'changed':bool(changed),'files':[path.name for path in changed],
             'map':current_map(ctx),'restarted':bool(changed and restart)}
 
-def _economy_file(instance=None):
-    return active_mission(instance)/'db'/'types.xml'
+def _economy_file(instance=None,mission=None):
+    base=active_mission(instance) if mission is None else _mission_dir(mission,instance)
+    return base/'db'/'types.xml'
 
-def _read_economy(instance=None):
-    path=_economy_file(instance); root=ET.parse(path).getroot(); items=[]
+def _read_economy(instance=None,mission=None):
+    path=_economy_file(instance,mission); root=ET.parse(path).getroot(); items=[]
     for entry in root.findall('type'):
         name=entry.get('name')
         if not name: continue
@@ -886,7 +887,7 @@ def _read_economy(instance=None):
             row[field]=int(raw.strip())
         row['category']=next((x.get('name','') for x in entry.findall('category')),'')
         items.append(row)
-    return {'map':current_map(instance),'items':items,'revision':_file_revision(path)}
+    return {'map':mission or current_map(instance),'items':items,'revision':_file_revision(path)}
 
 def _write_economy(edits,path=None,dry_run=False,instance=None):
     if not isinstance(edits,list) or len(edits)>5000: raise ValueError('items must be a list')
@@ -1226,7 +1227,7 @@ class Handler(BaseHTTPRequestHandler):
                 mission=query.get('map',[current_map(ctx)])[0]; result=_read_messages(mission,ctx)
             elif suffix=='gameplay':
                 mission=query.get('map',[current_map(ctx)])[0]; result=_read_gameplay(mission,ctx)
-            elif suffix=='economy': result=_read_economy(ctx)
+            elif suffix=='economy': result=_read_economy(ctx,query.get('map',[current_map(ctx)])[0])
             else: return self.respond({'error':'not found','code':'not_found'},404)
             self.respond(result,instance_id=ctx.config.id if scoped else None)
         except Exception as error: self._error(error)

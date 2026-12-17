@@ -11,7 +11,7 @@ firewall, persistence, or panel deployment has been changed.
 | M1 — registry and contexts | Complete | Registry parser, immutable config/runtime types, synthetic example, legacy fallback, and read-only CLI; 14 tests pass. |
 | M2 — explicit-context backend | Complete | Paths, service actions, caches, history, RCon, revisions, and recovery use explicit runtime contexts; 18 synthetic tests pass. |
 | M3 — scoped HTTP and lifecycle | Complete | Scoped v1 GET/POST routes, fleet summary, per-instance lifecycle, mutation protections, and 21 offline tests. |
-| M4 — fleet and instance-aware UI | Not started | — |
+| M4 — fleet and instance-aware UI | Implemented; browser gate unverified | Fleet/selector, instance-bound drafts and pollers, scoped API calls, and selected-map economy support are present. 22 offline tests pass; direct browser navigation to local fixture was blocked by managed-browser policy. |
 | M5 — runbook and release review | Not started | — |
 
 ## Baseline route inventory
@@ -90,6 +90,44 @@ rejection, target confirmation, stale revision 409s, and sanitized fleet data.
 The HTTP harness uses in-memory streams; it opens no sockets. No real service
 commands or RCon calls were made.
 
+M4 commands and observed results:
+
+```sh
+python3 -m unittest discover -s tests -v
+python3 -m py_compile app.py instances.py
+node --check /tmp/dayz-control-v2-page.js
+python3 app.py --validate-instances
+git diff --check
+```
+
+Result: **22 tests passed**. Added a beta-instance second mission and proved the
+scoped economy endpoint returns the selected mission's unique `Banana` data
+while its running map remains Nasdara. Python syntax, extracted inline-page JS,
+registry validation, and whitespace checks passed. A disposable two-instance
+HTTP fixture was started with fake systemd/RCon adapters; the managed browser
+blocked direct localhost navigation before page rendering, and the fixture was
+stopped without invoking any real service action. Therefore browser interaction
+is explicitly unverified, not inferred from syntax or API tests.
+
+Manual M4 browser acceptance checklist (run against a disposable fixture or
+after a later authorized deployment):
+
+1. Fleet shows both synthetic instances with different maps and ports; open
+   each workspace and verify Home, Loadouts, and Server Configuration identify
+   the selected instance.
+2. Edit a loadout, map/mod, economy field, setting, messages.xml, and
+   cfggameplay.json for Alpha; switch to Beta and verify no draft values leak.
+   Switch back and verify Alpha's unsaved edits remain; reload the page and
+   verify all drafts disappear.
+3. Select a different installed map in Beta; verify the map label and economy,
+   messages, and gameplay editors change together. Apply a harmless fixture
+   change and verify only Beta's files/revision change.
+4. Delay an API response, switch instances before it returns, and verify the
+   stale response does not overwrite the newly selected instance.
+5. Trigger Apply + Restart and lifecycle actions; verify each confirmation
+   names the exact instance and its player count, then confirm that only the
+   target fake service receives the requested action.
+
 ## Decisions and deviations
 
 - Development branch: `codex/v2-multi-instance`, in worktree `dayz-control-v2`.
@@ -98,5 +136,6 @@ commands or RCon calls were made.
 - Live acceptance gates are pending separate operator authorization.
 - Current M0 test coverage is a characterization subset; full two-instance,
   every-route and concurrency coverage remains assigned to M2/M3.
-- The UI remains default-instance-only until M4; its current requests do not yet
-  send scoped paths, revision tokens, or the required same-origin header.
+- Browser-driven interaction is not yet verified because the managed browser
+  blocked the disposable localhost fixture; the exact manual acceptance steps
+  above remain outstanding.

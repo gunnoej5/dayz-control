@@ -64,6 +64,17 @@ class InstanceContextTests(unittest.TestCase):
             (mission / "db" / "messages.xml").write_text('<messages/>')
             (mission / "cfggameplay.json").write_text('{"version":1}\n')
             (mission / "init.c").write_text("class CustomMission\n{\n\tvoid SetRandomHealth() {}\n\tvoid StartingEquipSetup()\n\t{\n\t\tplayer.RemoveAllItems();\n\t}\n};\n\nMission CreateCustomMission\n")
+            if instance_id == "beta":
+                alternate = mission_root / "dayzOffline.chernarusplus"
+                (alternate / "db").mkdir(parents=True)
+                (server / "addons" / "worlds_chernarusplus.pbo").touch()
+                (alternate / "db" / "types.xml").write_text(
+                    '<types><type name="Banana"><nominal>4</nominal><min>1</min>'
+                    '<lifetime>1200</lifetime><restock>0</restock></type></types>')
+                (alternate / "db" / "economy.xml").write_text('<economy/>')
+                (alternate / "db" / "messages.xml").write_text('<messages/>')
+                (alternate / "cfggameplay.json").write_text('{"version":1}\n')
+                (alternate / "init.c").write_text("class CustomMission {};\n")
             cfg = server / "serverDZ.cfg"
             cfg.write_text(f'template = "dayzOffline.{map_name}";\nhostname = "{instance_id}";\n')
             unit = root / "units" / f"dayz-server@{instance_id}.service"
@@ -199,6 +210,25 @@ class InstanceContextTests(unittest.TestCase):
             unknown = HandlerHarness("/api/instances/missing/status")
             unknown.do_GET()
             self.assertEqual(unknown.status, 404)
+
+    def test_scoped_economy_reads_selected_mission_not_running_mission(self):
+        beta = self.contexts["beta"]
+        self.assertEqual(app.current_map(beta), "dayzOffline.nasdara")
+        selected = app._read_economy(beta, "dayzOffline.chernarusplus")
+        self.assertEqual(selected["map"], "dayzOffline.chernarusplus")
+        self.assertEqual([row["classname"] for row in selected["items"]], ["Banana"])
+        self.assertNotEqual(selected["revision"], app._read_economy(beta)["revision"])
+
+        registry = InstanceRegistry("alpha", (self.contexts["alpha"].config, beta.config))
+        with mock.patch.multiple(app, RUNTIMES=self.contexts,
+                                 DEFAULT_RUNTIME=self.contexts["alpha"], REGISTRY=registry):
+            response = HandlerHarness(
+                "/api/instances/beta/economy?map=dayzOffline.chernarusplus")
+            response.do_GET()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.result()["instance_id"], "beta")
+            self.assertEqual(response.result()["map"], "dayzOffline.chernarusplus")
+            self.assertEqual(response.result()["items"][0]["classname"], "Banana")
 
     def test_http_mutations_require_same_origin_target_confirmation_and_revision(self):
         alpha, beta = self.contexts["alpha"], self.contexts["beta"]
