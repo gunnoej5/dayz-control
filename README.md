@@ -18,6 +18,13 @@ These are screenshots of the app populated with synthetic demo data; they do not
 - **Apply controls:** save configuration for the next restart, or apply everything and restart once. Unsaved page edits are marked and are discarded by reloading.
 - **Recovery:** five rotating `.bak` snapshots and a local `.orig` baseline for supported configuration files.
 
+## Next release: multi-instance support
+
+Planning documents (not implemented features):
+
+- [V2 multi-instance specification](docs/V2-MULTI-INSTANCE-SPEC.md)
+- [Coding-model handoff and milestones](docs/V2-CODING-HANDOFF.md)
+
 ## Run
 
 ```sh
