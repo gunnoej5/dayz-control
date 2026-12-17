@@ -9,7 +9,7 @@ firewall, persistence, or panel deployment has been changed.
 |---|---|---|
 | M0 — test harness and baseline | Complete | 8 standard-library tests pass on synthetic fixtures. |
 | M1 — registry and contexts | Complete | Registry parser, immutable config/runtime types, synthetic example, legacy fallback, and read-only CLI; 14 tests pass. |
-| M2 — explicit-context backend | Not started | — |
+| M2 — explicit-context backend | Complete | Paths, service actions, caches, history, RCon, revisions, and recovery use explicit runtime contexts; 18 synthetic tests pass. |
 | M3 — scoped HTTP and lifecycle | Not started | — |
 | M4 — fleet and instance-aware UI | Not started | — |
 | M5 — runbook and release review | Not started | — |
@@ -58,6 +58,23 @@ only resolves the configured unit-file reference to derive its service name and
 port; it does not execute systemctl, contact RCon, or write files. The synthetic
 example validates as two separate instances.
 
+M2 command and observed result:
+
+```sh
+python3 -m unittest discover -s tests -v
+python3 -m py_compile app.py instances.py
+git diff --check
+rg -n '\b(SERVER|MISSION_ROOT|DAYZ_UNIT|LOADOUT|RCON_PASSWORD_FILE|RCON_PORT|HISTORY_FILE)\b|systemctl.*dayz-server\.service' app.py
+```
+
+Result: **18 tests passed**. A/B synthetic fixtures exercised per-instance map
+and mission resolution, status/service routing, fake RCon, independent caches,
+shared configuration apply (map/mods, loot, settings, messages, gameplay),
+loadout generation, backup/recovery, stale revision rejection, and no A-tree
+hash changes while operating on B. All service and RCon calls were fake. Python
+compilation and diff checks passed; the singleton/service-name search returned
+no runtime matches.
+
 ## Decisions and deviations
 
 - Development branch: `codex/v2-multi-instance`, in worktree `dayz-control-v2`.
@@ -67,5 +84,5 @@ example validates as two separate instances.
 - Current M0 test coverage is a characterization subset; full two-instance,
   every-route and concurrency coverage remains assigned to M2/M3.
 - M1 registry is a standalone module; existing app operations still use the V1
-  singleton globals until the explicit-context refactor in M2. The web UI/API
-  does not yet expose instances.
+  route surface remains unscoped until M3. The UI still targets the default
+  instance until M4.

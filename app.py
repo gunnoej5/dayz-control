@@ -1,27 +1,63 @@
 #!/usr/bin/env python3
 """Small LAN-only DayZ control panel; Python standard library only."""
 import json, math, mimetypes, os, re, shutil, socket, struct, subprocess, sys, threading, time, zlib
+import hashlib
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 import xml.etree.ElementTree as ET
+from instances import InstanceConfig, InstanceRuntime, load_registry, runtime_map
 
 ROOT = Path(__file__).resolve().parent
-SERVER = Path(os.environ.get('DAYZ_SERVER_DIR', str(Path.home() / 'gameservers/dayz-server'))).expanduser()
-MISSION_ROOT = SERVER / 'mpmissions'
-DAYZ_UNIT = Path(os.environ.get('DAYZ_SERVER_UNIT', str(Path.home() / '.config/systemd/user/dayz-server.service'))).expanduser()
-LOADOUT = ROOT / 'config/loadout.json'
+REGISTRY = load_registry(ROOT)
+RUNTIMES = runtime_map(REGISTRY)
+DEFAULT_RUNTIME = RUNTIMES[REGISTRY.default_instance_id]
 START, END = '// >>> DAYZ-CONTROL GENERATED LOADOUT START', '// >>> DAYZ-CONTROL GENERATED LOADOUT END'
-lock = threading.Lock()
-home_cache_lock = threading.Lock()
-home_cache = {'at': 0.0, 'data': None}
-RCON_PASSWORD_FILE = SERVER / 'profiles' / 'dayz-control-rcon.secret'
-RCON_PORT = 28016
-HISTORY_FILE = SERVER / 'profiles' / 'dayz-control-home-history.json'
-rcon_lock = threading.Lock()
-rcon_cache = {'at': 0.0, 'data': None}
-history_lock = threading.Lock()
+
+def _context(instance=None):
+    """Resolve an explicit runtime; omitted context is V1's default alias only."""
+    if instance is None:
+        return DEFAULT_RUNTIME
+    if isinstance(instance, InstanceRuntime):
+        return instance
+    if isinstance(instance, InstanceConfig):
+        runtime = RUNTIMES.get(instance.id)
+        if runtime is None or runtime.config != instance:
+            raise ValueError('Unknown server instance')
+        return runtime
+    raise TypeError('instance context must be an InstanceRuntime or InstanceConfig')
+
+class RevisionConflict(ValueError):
+    pass
+
+def _file_revision(path):
+    path=Path(path)
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else 'missing'
+
+def _revision_map(instance, mission=None):
+    ctx=_context(instance); mission=mission or current_map(ctx)
+    mission_dir=ctx.config.mission_root/mission
+    return {
+        'serverDZ.cfg':_file_revision(ctx.config.server_cfg),
+        'unit_file':_file_revision(ctx.config.unit_file),
+        'loadout_file':_file_revision(ctx.config.loadout_file),
+        'types.xml':_file_revision(mission_dir/'db'/'types.xml'),
+        'messages.xml':_file_revision(mission_dir/'db'/'messages.xml'),
+        'init.c':_file_revision(mission_dir/'init.c'),
+        'init.c:'+mission:_file_revision(mission_dir/'init.c'),
+        'cfggameplay.json':_file_revision(mission_dir/'cfggameplay.json'),
+        f'types.xml:{mission}':_file_revision(mission_dir/'db'/'types.xml'),
+        f'messages.xml:{mission}':_file_revision(mission_dir/'db'/'messages.xml'),
+        f'cfggameplay.json:{mission}':_file_revision(mission_dir/'cfggameplay.json'),
+    }
+
+def _require_revisions(expected, actual, keys):
+    if not isinstance(expected,dict):
+        raise RevisionConflict('Configuration revision is required; reload before applying')
+    stale=[key for key in keys if expected.get(key)!=actual.get(key)]
+    if stale:
+        raise RevisionConflict('Configuration changed outside this editor; reload before applying')
 
 # Deliberately curated: editable serverDZ.cfg fields only. Join/admin passwords
 # and every unknown setting stay on disk and are never returned by this API.
@@ -55,11 +91,12 @@ ECONOMY_FIELDS = ('nominal','min','lifetime','restock')
 MESSAGES_DEFAULT = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<messages>\n</messages>\n'
 MESSAGE_TAGS = {'deadline','shutdown','repeat','delay','onconnect','text'}
 
-def load_config():
-    if not LOADOUT.exists():
+def load_config(instance=None):
+    path=_context(instance).config.loadout_file
+    if not path.exists():
         return {'default': {'items': []}, 'players': {}}
-    return json.loads(LOADOUT.read_text())
-def active_mission():
+    return json.loads(path.read_text())
+def active_mission(instance=None):
     # Bug history: this was once a hardcoded module-level constant pinned to
     # Chernarus. Every item/loadout Apply then silently wrote into Chernarus's
     # init.c regardless of which map the server was actually running - a
@@ -68,17 +105,18 @@ def active_mission():
     # touched. Fixed 2026-12-15: always resolve the mission folder from the
     # server's *current* template= map, not a fixed default. Do not
     # reintroduce a static ACTIVE_MISSION constant.
-    return MISSION_ROOT / current_map()
-def item_classnames():
-    mission=active_mission()
+    ctx=_context(instance)
+    return ctx.config.mission_root / current_map(ctx)
+def item_classnames(instance=None):
+    mission=active_mission(instance)
     allowed=set()
     for xml in (mission/'db/types.xml', mission/'db/economy.xml'):
         allowed.update(re.findall(r'<type\s+name="([A-Za-z0-9_]+)"', xml.read_text(errors='replace')))
     return allowed
 
-def safe_items(items, nested=False):
+def safe_items(items, nested=False, instance=None):
     if not isinstance(items, list) or len(items) > 100: raise ValueError('items must be a list of at most 100 entries')
-    allowed=item_classnames()
+    allowed=item_classnames(instance)
     clean=[]
     for row in items:
         if not isinstance(row,dict): raise ValueError('Each item must be an object')
@@ -90,13 +128,14 @@ def safe_items(items, nested=False):
         contains=row.get('contains',[])
         if contains:
             if nested: raise ValueError('Nested containers are limited to one level')
-            item['contains']=safe_items(contains,nested=True)
+            item['contains']=safe_items(contains,nested=True,instance=instance)
         clean.append(item)
     return clean
 
-def item_categories():
+def item_categories(instance=None):
+    ctx=_context(instance)
     grouped={}
-    type_file=active_mission()/'db/types.xml'
+    type_file=active_mission(ctx)/'db/types.xml'
     for match in re.finditer(r'<type\s+name="([A-Za-z0-9_]+)"[^>]*>(.*?)</type>',type_file.read_text(errors='replace'),re.S):
         classname,body=match.groups()
         category=re.search(r'<category\s+name="([^"]+)"\s*/?>',body)
@@ -104,12 +143,12 @@ def item_categories():
         label={'weapons':'Weapons','food':'Food','clothes':'Clothing','containers':'Containers','tools':'Tools','explosives':'Explosives'}.get(raw,'Other')
         grouped.setdefault(label,[]).append(classname)
     for names in grouped.values(): names.sort()
-    for name in item_classnames():
+    for name in item_classnames(ctx):
         if not any(name in values for values in grouped.values()): grouped.setdefault('Other',[]).append(name)
     grouped.setdefault('Other',[])
     return {k:sorted(set(v)) for k,v in grouped.items()}
 def script_str(s): return '"'+s.replace('\\','\\\\').replace('"','\\"')+'"'
-def make_generated(cfg):
+def make_generated(cfg, instance=None):
     lines=[START, '    void DayZControlEquip(PlayerBase player, string steamId)', '    {', '        if (!player) return;']
     serial=0
     def emit(items, indent):
@@ -145,7 +184,7 @@ def make_generated(cfg):
             lines.append(f'{indent}    }}')
             lines.append(f'{indent}}}')
     for group, sid in [('default',None)]+[('players',k) for k in sorted(cfg.get('players',{}))]:
-        items=safe_items(cfg['default']['items'] if group=='default' else cfg['players'][sid]['items'])
+        items=safe_items(cfg['default']['items'] if group=='default' else cfg['players'][sid]['items'],instance=instance)
         if sid is None:
             lines.append('        // Default items apply to everyone; player-specific items are added in addition.')
             emit(items,'        ')
@@ -156,9 +195,10 @@ def make_generated(cfg):
             lines.append('        }')
     lines += ['    }', END]
     return '\n'.join(lines)
-def apply_loadout(cfg):
-    mission=active_mission()/'init.c'; original=mission.read_text(); src=original
-    generated=make_generated(cfg)
+def apply_loadout(cfg, instance=None):
+    ctx=_context(instance)
+    mission=active_mission(ctx)/'init.c'; original=mission.read_text(); src=original
+    generated=make_generated(cfg,ctx)
     if START in src and END in src:
         src=re.sub(re.escape(START)+r'.*?'+re.escape(END),generated,src,flags=re.S)
     else:
@@ -186,35 +226,38 @@ def apply_loadout(cfg):
         call_marker='\n\t\tplayer.RemoveAllItems();'
         if call_marker not in src: raise ValueError('Could not locate player.RemoveAllItems() in StartingEquipSetup')
         src=src.replace(call_marker,call_marker+'\n\t\tDayZControlEquip(player, player.GetIdentity().GetPlainId());',1)
-    if src!=original: _write_config_text(mission,src)
-    subprocess.run(['systemctl','--user','restart','dayz-server.service'],check=True)
-def terrain_mod_folder(suffix):
+    if src!=original: _write_config_text(mission,src,ctx)
+    ctx.service.run(ctx.config,'restart')
+def terrain_mod_folder(suffix, instance=None):
+    ctx=_context(instance)
     # Newer DLC terrain (e.g. Sakhal, Nasdara) ships as its own top-level
     # folder with its own addons/ subfolder, structured exactly like a
     # Workshop mod (just without an @ prefix). Older terrain (Chernarus,
     # Livonia) is merged straight into the shared addons/ folder instead.
     # Empirically verified on this host 2026-12-15: both map families need
     # this folder passed via -mod= for the mission to actually load.
-    d = SERVER / suffix
+    d = ctx.config.server_dir / suffix
     if (d / 'addons').is_dir() and any(d.glob('addons/worlds_'+suffix+'*.pbo')):
         return suffix
     return None
-def missions():
+def missions(instance=None):
+    ctx=_context(instance)
     out=[]
-    for p in sorted(MISSION_ROOT.glob('dayzOffline.*')):
+    for p in sorted(ctx.config.mission_root.glob('dayzOffline.*')):
         if not p.is_dir(): continue
         suffix=p.name.split('.',1)[1]
-        installed=any(SERVER.glob('addons/worlds_'+suffix+'*.pbo')) or terrain_mod_folder(suffix) is not None
+        installed=any(ctx.config.server_dir.glob('addons/worlds_'+suffix+'*.pbo')) or terrain_mod_folder(suffix,ctx) is not None
         out.append({'name':p.name,'installed':installed})
     return out
 
-def _mission_dir(name):
+def _mission_dir(name, instance=None):
+    ctx=_context(instance); mission_root=ctx.config.mission_root
     if not isinstance(name,str) or not re.fullmatch(r'dayzOffline\.[A-Za-z0-9_]+',name):
         raise ValueError('Invalid mission name')
-    available={entry['name'] for entry in missions()}
+    available={entry['name'] for entry in missions(ctx)}
     if name not in available: raise ValueError('Unknown mission')
-    mission=(MISSION_ROOT/name).resolve()
-    if MISSION_ROOT.resolve() not in mission.parents: raise ValueError('Invalid mission path')
+    mission=(mission_root/name).resolve()
+    if mission_root.resolve() not in mission.parents: raise ValueError('Invalid mission path')
     return mission
 
 def _validate_messages_xml(text):
@@ -244,17 +287,18 @@ def _validate_messages_xml(text):
                 raise ValueError(f'Message {index} <{child.tag}> must be a whole number of minutes')
     return root
 
-def _messages_path(mission):
-    base=_mission_dir(mission); path=base/'db'/'messages.xml'
+def _messages_path(mission, instance=None):
+    base=_mission_dir(mission,instance); path=base/'db'/'messages.xml'
     if base not in path.resolve().parents: raise ValueError('Mission messages path escapes its mission directory')
     return path
 
-def _read_messages(mission):
-    path=_messages_path(mission)
-    return {'map':mission,'exists':path.is_file(),'xml':path.read_text(errors='strict') if path.is_file() else MESSAGES_DEFAULT}
+def _read_messages(mission, instance=None):
+    path=_messages_path(mission,instance)
+    return {'map':mission,'exists':path.is_file(),'xml':path.read_text(errors='strict') if path.is_file() else MESSAGES_DEFAULT,
+            'revision':_file_revision(path)}
 
-def _gameplay_path(mission):
-    base=_mission_dir(mission); path=base/'cfggameplay.json'
+def _gameplay_path(mission, instance=None):
+    base=_mission_dir(mission,instance); path=base/'cfggameplay.json'
     if base not in path.resolve().parents: raise ValueError('Mission gameplay path escapes its mission directory')
     return path
 
@@ -275,24 +319,24 @@ def _validate_gameplay_json(text):
         raise ValueError('cfggameplay.json must include a positive integer "version"')
     return root
 
-def _read_gameplay(mission):
-    path=_gameplay_path(mission)
+def _read_gameplay(mission, instance=None):
+    path=_gameplay_path(mission,instance)
     if not path.is_file(): raise ValueError('cfggameplay.json is missing from '+mission)
-    return {'map':mission,'json':path.read_text(errors='strict')}
+    return {'map':mission,'json':path.read_text(errors='strict'),'revision':_file_revision(path)}
 
-def _write_gameplay(mission,text,dry_run=False):
+def _write_gameplay(mission,text,dry_run=False,instance=None):
     _validate_gameplay_json(text)
-    path=_gameplay_path(mission)
+    ctx=_context(instance); path=_gameplay_path(mission,ctx)
     if not path.is_file(): raise ValueError('cfggameplay.json is missing from '+mission)
     original=path.read_text(errors='strict')
     if text==original: return False
     if dry_run: return True
-    _write_config_text(path,text)
+    _write_config_text(path,text,ctx)
     return True
 
-def _write_messages(mission,text,dry_run=False):
+def _write_messages(mission,text,dry_run=False,instance=None):
     _validate_messages_xml(text)
-    path=_messages_path(mission)
+    ctx=_context(instance); path=_messages_path(mission,ctx)
     if not path.parent.is_dir(): raise ValueError('Mission db directory does not exist')
     original=path.read_text(errors='strict') if path.is_file() else MESSAGES_DEFAULT
     if text==original: return False
@@ -301,23 +345,25 @@ def _write_messages(mission,text,dry_run=False):
         try:
             with path.open('x',encoding='utf-8') as stream: stream.write(MESSAGES_DEFAULT)
         except FileExistsError: pass
-    _write_config_text(path,text)
+    _write_config_text(path,text,ctx)
     return True
-def mods(): return sorted(p.name for p in SERVER.iterdir() if p.name.startswith('@') and (p.is_dir() or p.is_symlink()))
+def mods(instance=None):
+    return sorted(p.name for p in _context(instance).config.server_dir.iterdir()
+                  if p.name.startswith('@') and (p.is_dir() or p.is_symlink()))
 def _extract_flag(line, flag):
     q = re.search(r'"'+re.escape(flag)+r'=([^"]*)"', line)
     if q: return q.group(1)
     u = re.search(re.escape(flag)+r'=(\S+)', line)
     return u.group(1) if u else ''
-def server_status():
-    unit = DAYZ_UNIT
+def server_status(instance=None):
+    ctx=_context(instance); config=ctx.config
+    unit = config.unit_file
     line_match = re.search(r'^ExecStart=.*$', unit.read_text(), re.M) if unit.exists() else None
     exec_line = line_match.group(0) if line_match else ''
     client = [x for x in _extract_flag(exec_line, '-mod').split(';') if x]
     server_only = [x for x in _extract_flag(exec_line, '-serverMod').split(';') if x]
     try:
-        out = subprocess.run(['systemctl','--user','show','dayz-server.service','-p','ActiveState','-p','SubState','-p','MainPID'],
-                              capture_output=True, text=True, check=True).stdout
+        out = ctx.service.run(config,'show').stdout
         props = dict(l.split('=',1) for l in out.strip().splitlines() if '=' in l)
     except Exception:
         props = {}
@@ -326,8 +372,7 @@ def server_status():
         try:
             started=subprocess.run(['ps','-p',pid,'-o','lstart='],capture_output=True,text=True,check=True).stdout.strip()
             process_start=datetime.strptime(started,'%a %b %d %H:%M:%S %Y').astimezone().timestamp()
-            unit=DAYZ_UNIT
-            watch=[SERVER/'serverDZ.cfg',unit,active_mission()/'db'/'types.xml',active_mission()/'init.c']
+            watch=[config.server_cfg,unit,active_mission(ctx)/'db'/'types.xml',active_mission(ctx)/'init.c']
             restart_pending=any(p.exists() and p.stat().st_mtime>process_start+2 for p in watch)
         except (OSError,ValueError,subprocess.SubprocessError):
             restart_pending=False
@@ -336,7 +381,7 @@ def server_status():
         'substate': props.get('SubState','unknown'),
         'online': props.get('ActiveState') == 'active' and props.get('SubState') == 'running',
         'pid': props.get('MainPID','0'),
-        'map': current_map(),
+        'map': current_map(ctx),
         'restart_pending':restart_pending,
         'mods_client': client,
         'mods_server': server_only,
@@ -354,13 +399,17 @@ def _be_payload(packet):
         return b''
     return packet[7:]
 
-def _rcon_settings():
-    password=RCON_PASSWORD_FILE.read_text().strip()
+def _rcon_settings(instance=None):
+    config=_context(instance).config
+    password=config.rcon_secret_file.read_text().strip()
     if not password: raise ValueError('RCon is not configured')
-    return {'rconpassword':password,'rconport':str(RCON_PORT)}
+    return {'rconpassword':password,'rconport':str(config.rcon_port)}
 
-def _rcon_command(command):
-    cfg=_rcon_settings(); port=int(cfg['rconport']); password=cfg['rconpassword']
+def _rcon_command(command, instance=None):
+    ctx=_context(instance)
+    if ctx.rcon_client is not None:
+        return ctx.rcon_client(command,ctx.config)
+    cfg=_rcon_settings(instance); port=int(cfg['rconport']); password=cfg['rconpassword']
     with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
         sock.settimeout(1.0); sock.connect(('127.0.0.1',port))
         sock.send(_be_packet(b'\x00'+password.encode('ascii')))
@@ -408,13 +457,14 @@ def _parse_rcon_players(output):
             players.append({'slot':int(match.group(1)),'ping_ms':int(match.group(2)),'name':match.group(3)})
     return players
 
-def live_players():
+def live_players(instance=None):
+    ctx=_context(instance)
     now=time.monotonic()
-    with rcon_lock:
-        if rcon_cache['data'] is not None and now-rcon_cache['at']<8:
-            return rcon_cache['data']
+    with ctx.rcon_lock:
+        if ctx.rcon_cache['data'] is not None and now-ctx.rcon_cache['at']<8:
+            return ctx.rcon_cache['data']
         try:
-            output=_rcon_command('players')
+            output=_rcon_command('players',ctx)
             players=_parse_rcon_players(output)
             no_players=bool(re.search(r'no players|0 players',output,re.I))
             data={'available':True,'players':players,
@@ -426,11 +476,11 @@ def live_players():
             # Do not return config text, password, raw packets, or player IP/GUID.
             data={'available':False,'players':[],'count':None,'avg_ping_ms':None,'max_ping_ms':None,
                   'detail':str(exc) if str(exc) in ('RCon is not configured','BattlEye RCon login failed or timed out','BattlEye RCon did not return the players list') else 'BattlEye RCon unavailable'}
-        rcon_cache.update(at=now,data=data)
+        ctx.rcon_cache.update(at=now,data=data)
         return data
 
-def latest_logged_metrics():
-    profile=SERVER/'profiles'; files=[profile/'server_console.log']
+def latest_logged_metrics(instance=None):
+    profile=_context(instance).config.profiles_dir; files=[profile/'server_console.log']
     files+=sorted(profile.glob('*.RPT'),key=lambda p:p.stat().st_mtime,reverse=True)[:1]
     text=[]
     for path in files:
@@ -448,11 +498,12 @@ def latest_logged_metrics():
     return {'fps':round(float(fps[-1]),1) if fps else None,'memory_mb':memory_mb,
             'players':int(players[-1]) if players else None}
 
-def record_home_sample(sample):
+def record_home_sample(sample, instance=None):
+    ctx=_context(instance); history_file=ctx.config.history_file
     now=time.time()
-    with history_lock:
+    with ctx.history_lock:
         try:
-            samples=json.loads(HISTORY_FILE.read_text()) if HISTORY_FILE.exists() else []
+            samples=json.loads(history_file.read_text()) if history_file.exists() else []
             if not isinstance(samples,list): samples=[]
         except (OSError,ValueError): samples=[]
         # Older dashboard samples stored ps's per-core percentage, which could
@@ -472,16 +523,18 @@ def record_home_sample(sample):
         sample['epoch']=now; sample['cpu_basis']='host_capacity'
         samples.append(sample)
         samples=samples[-720:]
-        temp=HISTORY_FILE.with_suffix('.tmp')
+        history_file.parent.mkdir(parents=True,exist_ok=True)
+        temp=history_file.with_suffix('.tmp')
         temp.write_text(json.dumps(samples,separators=(',',':'))+'\n')
-        os.chmod(temp,0o600); temp.replace(HISTORY_FILE)
+        os.chmod(temp,0o600); temp.replace(history_file)
         return samples
 
-def home_overview():
+def home_overview(instance=None):
+    ctx=_context(instance); config=ctx.config
     # Read a bounded set of retained RPTs. These provide successful connect
     # events and Steam64 IDs, but do not reliably represent who is online now
     # or per-player ping; avoid presenting historical activity as live state.
-    profile_dir=SERVER/'profiles'
+    profile_dir=config.profiles_dir
     logs=sorted(profile_dir.glob('*.RPT'),key=lambda p:p.stat().st_mtime,reverse=True)[:100]
     unique=set(); connections=[]; total=0; daily_counts={}
     for log in logs:
@@ -510,7 +563,7 @@ def home_overview():
             continue
     connections.sort(key=lambda item:item['at'],reverse=True)
 
-    status=server_status(); pid=status.get('pid','0'); memory_mb=None; cpu_percent=None
+    status=server_status(ctx); pid=status.get('pid','0'); memory_mb=None; cpu_percent=None
     if pid.isdigit() and int(pid)>0:
         try:
             for line in Path('/proc/'+pid+'/status').read_text().splitlines():
@@ -524,18 +577,18 @@ def home_overview():
         except (OSError,ValueError,subprocess.SubprocessError):
             pass
 
-    cfg=(SERVER/'serverDZ.cfg').read_text(errors='replace')
+    cfg=config.server_cfg.read_text(errors='replace')
     def cfg_value(key, default=''):
         match=re.search(r'^\s*'+re.escape(key)+r'\s*=\s*("[^"\r\n]*"|[^;\r\n]+)',cfg,re.M)
         return match.group(1).strip().strip('"') if match else default
     def number(key, default):
         try: return float(cfg_value(key,str(default)))
         except ValueError: return default
-    now=datetime.now().astimezone(); rcon=live_players(); logged=latest_logged_metrics(); fps=logged['fps']
+    now=datetime.now().astimezone(); rcon=live_players(ctx); logged=latest_logged_metrics(ctx); fps=logged['fps']
     dayz_memory=logged['memory_mb'] if logged['memory_mb'] is not None else memory_mb
     history=record_home_sample({'time':now.strftime('%H:%M'),
         'players':rcon['count'] if rcon['count'] is not None else logged['players'],
-        'ping_ms':rcon['avg_ping_ms'],'fps':fps,'cpu_pct':cpu_percent,'memory_mb':dayz_memory})
+        'ping_ms':rcon['avg_ping_ms'],'fps':fps,'cpu_pct':cpu_percent,'memory_mb':dayz_memory},ctx)
     return {
         'status':status,
         'players':{'connections':total,'unique_players':len(unique),'recent':connections[:8],
@@ -552,19 +605,20 @@ def home_overview():
                  'persistent':cfg_value('serverTimePersistent','1') not in ('0','false','False')}
     }
 
-def home_data():
+def home_data(instance=None):
+    ctx=_context(instance)
     # Reuse the snapshot briefly: the panel polls every 10s and the profile
     # RPTs can be large, while a few seconds of staleness is immaterial here.
     now=os.times().elapsed
-    with home_cache_lock:
-        if home_cache['data'] is not None and now-home_cache['at']<5:
-            return home_cache['data']
-        data=home_overview(); home_cache.update(at=now,data=data)
+    with ctx.home_lock:
+        if ctx.home_cache['data'] is not None and now-ctx.home_cache['at']<5:
+            return ctx.home_cache['data']
+        data=home_overview(ctx); ctx.home_cache.update(at=now,data=data)
         return data
-def known_players():
+def known_players(instance=None):
     # DayZ RPTs record stable Steam64 IDs on successful connection lines.
     # Read only server-owned logs; never infer IDs from character save files.
-    profile_dir=SERVER/'profiles'
+    profile_dir=_context(instance).config.profiles_dir
     logs=sorted(profile_dir.glob('*.RPT'),key=lambda p:p.stat().st_mtime,reverse=True)[:100]
     found={}
     for log in logs:
@@ -585,8 +639,8 @@ def known_players():
         except OSError:
             continue
     return sorted(found.values(),key=lambda player:(player['name'].casefold(),player['steamid']))
-def current_map():
-    m=re.search(r'template\s*=\s*"([^"]+)"', (SERVER/'serverDZ.cfg').read_text())
+def current_map(instance=None):
+    m=re.search(r'template\s*=\s*"([^"]+)"', _context(instance).config.server_cfg.read_text())
     return m.group(1) if m else ''
 
 def _cfg_line_parts(line):
@@ -605,20 +659,22 @@ def _cfg_line_parts(line):
             return prefix,value,suffix
     return None
 
-def _read_server_settings():
+def _read_server_settings(instance=None):
+    cfg_path=_context(instance).config.server_cfg
     values={}
-    for line in (SERVER/'serverDZ.cfg').read_text(errors='replace').splitlines():
+    for line in cfg_path.read_text(errors='replace').splitlines():
         match=re.match(r'^\s*([A-Za-z][A-Za-z0-9_]*)\s*=',line)
         if not match or match.group(1) not in SERVER_SETTING_KEYS: continue
         parts=_cfg_line_parts(line)
         if parts: values[match.group(1)]=parts[1]
     return values
 
-def _settings_payload():
-    values=_read_server_settings()
+def _settings_payload(instance=None):
+    values=_read_server_settings(instance)
     fields=[{'key':key,'label':label,'type':kind,'group':group,'min':minimum,'max':maximum}
             for key,label,kind,group,minimum,maximum in SERVER_SETTING_FIELDS]
-    return {'map':current_map(),'fields':fields,'settings':values,'motd_lines':_read_motd()}
+    return {'map':current_map(instance),'fields':fields,'settings':values,'motd_lines':_read_motd(instance),
+            'revisions':_revision_map(instance),'restore_revisions':_restore_revision_map(instance)}
 
 def _motd_array_span(text):
     match=re.search(r'(?im)^\s*motd\s*\[\s*\]\s*=\s*\{',text)
@@ -651,8 +707,8 @@ def _parse_motd(text):
         values.append(''.join(chars))
     return values
 
-def _read_motd():
-    return _parse_motd((SERVER/'serverDZ.cfg').read_text(errors='replace'))
+def _read_motd(instance=None):
+    return _parse_motd(_context(instance).config.server_cfg.read_text(errors='replace'))
 
 def _normalize_motd(value):
     if not isinstance(value,list) or len(value)>64: raise ValueError('MOTD must be a list of at most 64 lines')
@@ -685,13 +741,14 @@ def _normalize_setting(key,value):
         raise ValueError('World time must be SystemTime or YYYY/MM/DD/HH/MM')
     return value
 
-def _write_server_settings(values,dry_run=False):
+def _write_server_settings(values,dry_run=False,instance=None):
+    ctx=_context(instance)
     if not isinstance(values,dict): raise ValueError('settings must be an object')
     if set(values)-SERVER_SETTING_KEYS-{'motd_lines'}: raise ValueError('Request includes a protected or unsupported serverDZ.cfg field')
     motd_lines=_normalize_motd(values['motd_lines']) if 'motd_lines' in values else None
     clean={key:_normalize_setting(key,value) for key,value in values.items() if key!='motd_lines'}
     if not clean and motd_lines is None: return False
-    path=SERVER/'serverDZ.cfg'; original=path.read_text(errors='replace'); lines=original.splitlines(keepends=True)
+    path=ctx.config.server_cfg; original=path.read_text(errors='replace'); lines=original.splitlines(keepends=True)
     seen=set(); updated=[]
     for line in lines:
         match=re.match(r'^\s*([A-Za-z][A-Za-z0-9_]*)\s*=',line)
@@ -721,11 +778,11 @@ def _write_server_settings(values,dry_run=False):
             new=new.rstrip()+f'\nmotd[] = {encoded};\n'
     if new==original: return False
     if dry_run: return True
-    _atomic_server_file(path,new)
+    _atomic_server_file(path,new,ctx)
     return True
 
-def _atomic_server_file(path,text):
-    _write_config_text(path,text)
+def _atomic_server_file(path,text,instance=None):
+    _write_config_text(path,text,instance)
 
 def _ensure_original_snapshot(path):
     path=Path(path); original=path.with_name(path.name+'.orig')
@@ -750,7 +807,7 @@ def _backup_before_write(path):
         if source.exists(): os.replace(source,target)
     shutil.copy2(path,backup)
 
-def _write_config_text(path,text):
+def _write_config_text(path,text,instance=None):
     path=Path(path)
     if not path.exists(): raise ValueError('Config file does not exist: '+path.name)
     _backup_before_write(path)
@@ -759,27 +816,42 @@ def _write_config_text(path,text):
     os.chmod(temp,path.stat().st_mode & 0o777)
     temp.replace(path)
 
-def _default_config_paths():
-    missions={active_mission()}
-    original_cfg=SERVER/'serverDZ.cfg.orig'
+def _default_config_paths(instance=None):
+    ctx=_context(instance); config=ctx.config
+    missions={active_mission(ctx)}
+    original_cfg=config.server_dir/'serverDZ.cfg.orig'
     if original_cfg.is_file():
         text=original_cfg.read_text(errors='replace')
         match=re.search(r'template\s*=\s*"([^"]+)"',text)
         if match and re.fullmatch(r'dayzOffline\.[A-Za-z0-9_]+',match.group(1)):
-            original_mission=MISSION_ROOT/match.group(1)
+            original_mission=config.mission_root/match.group(1)
             if original_mission.is_dir(): missions.add(original_mission)
-    paths=[SERVER/'serverDZ.cfg',DAYZ_UNIT]
+    paths=[config.server_cfg,config.unit_file]
     for mission in sorted(missions):
         paths.extend((mission/'db'/'types.xml',mission/'init.c'))
-    for messages in MISSION_ROOT.glob('dayzOffline.*/db/messages.xml'):
+    for messages in config.mission_root.glob('dayzOffline.*/db/messages.xml'):
         if messages.is_file() and messages.with_name(messages.name+'.orig').is_file(): paths.append(messages)
-    for gameplay in MISSION_ROOT.glob('dayzOffline.*/cfggameplay.json'):
+    for gameplay in config.mission_root.glob('dayzOffline.*/cfggameplay.json'):
         if gameplay.is_file() and gameplay.with_name(gameplay.name+'.orig').is_file(): paths.append(gameplay)
     return paths
 
-def _restore_defaults(restart=False):
+def _restore_revision_map(instance=None):
+    ctx=_context(instance); result={}
+    for path in _default_config_paths(ctx):
+        if path == ctx.config.unit_file: key='unit_file'
+        elif path == ctx.config.server_cfg: key='serverDZ.cfg'
+        else:
+            try: suffix=path.relative_to(ctx.config.mission_root).as_posix()
+            except ValueError: suffix=path.name
+            key='restore:'+suffix
+        result[key]=_file_revision(path)
+    return result
+
+def _restore_defaults(restart=False,instance=None,revisions=None):
+    ctx=_context(instance)
     if not isinstance(restart,bool): raise ValueError('restart must be true or false')
-    paths=_default_config_paths(); snapshots=[]
+    paths=_default_config_paths(ctx); snapshots=[]
+    _require_revisions(revisions,_restore_revision_map(ctx),list(_restore_revision_map(ctx)))
     for path in paths:
         original=path.with_name(path.name+'.orig')
         if not path.is_file() or not original.is_file():
@@ -789,19 +861,19 @@ def _restore_defaults(restart=False):
     for path,original in snapshots:
         baseline=original.read_bytes()
         if path.read_bytes()==baseline: continue
-        _write_config_text(path,baseline)
+        _write_config_text(path,baseline,ctx)
         changed.append(path)
-    unit=DAYZ_UNIT
-    if unit in changed: subprocess.run(['systemctl','--user','daemon-reload'],check=True)
-    if changed and restart: _restart_dayz()
+    unit=ctx.config.unit_file
+    if unit in changed: ctx.service.daemon_reload()
+    if changed and restart: _restart_dayz(ctx)
     return {'changed':bool(changed),'files':[path.name for path in changed],
-            'map':current_map(),'restarted':bool(changed and restart)}
+            'map':current_map(ctx),'restarted':bool(changed and restart)}
 
-def _economy_file():
-    return active_mission()/'db'/'types.xml'
+def _economy_file(instance=None):
+    return active_mission(instance)/'db'/'types.xml'
 
-def _read_economy():
-    path=_economy_file(); root=ET.parse(path).getroot(); items=[]
+def _read_economy(instance=None):
+    path=_economy_file(instance); root=ET.parse(path).getroot(); items=[]
     for entry in root.findall('type'):
         name=entry.get('name')
         if not name: continue
@@ -813,11 +885,12 @@ def _read_economy():
             row[field]=int(raw.strip())
         row['category']=next((x.get('name','') for x in entry.findall('category')),'')
         items.append(row)
-    return {'map':current_map(),'items':items}
+    return {'map':current_map(instance),'items':items,'revision':_file_revision(path)}
 
-def _write_economy(edits,path=None,dry_run=False):
+def _write_economy(edits,path=None,dry_run=False,instance=None):
     if not isinstance(edits,list) or len(edits)>5000: raise ValueError('items must be a list')
-    path=Path(path) if path is not None else _economy_file(); text=path.read_text(errors='strict'); root=ET.fromstring(text)
+    ctx=_context(instance)
+    path=Path(path) if path is not None else _economy_file(ctx); text=path.read_text(errors='strict'); root=ET.fromstring(text)
     current={}
     for entry in root.findall('type'):
         name=entry.get('name')
@@ -867,7 +940,7 @@ def _write_economy(edits,path=None,dry_run=False):
     pieces.append(text[offset:]); new=''.join(pieces)
     ET.fromstring(new)
     if dry_run: return True
-    _atomic_server_file(path,new)
+    _atomic_server_file(path,new,ctx)
     return True
 
 def _mod_flag(name, values):
@@ -884,20 +957,21 @@ def _strip_existing_flag(exec_line, name):
     exec_line = re.sub(r'\s+"'+re.escape(name)+r'=[^"]*"', '', exec_line)
     exec_line = re.sub(r'\s+'+re.escape(name)+r'=\S+', '', exec_line)
     return exec_line
-def apply_server(data,dry_run=False):
+def apply_server(data,dry_run=False,instance=None):
+    ctx=_context(instance); config=ctx.config
     if 'restart' in data and not isinstance(data['restart'],bool): raise ValueError('restart must be true or false')
-    m=data.get('map'); available={x['name'] for x in missions()}
+    m=data.get('map'); available={x['name'] for x in missions(ctx)}
     if m not in available: raise ValueError('Unknown mission')
-    if not next(x for x in missions() if x['name']==m)['installed']: raise ValueError('Terrain not installed for '+m)
-    avail=set(mods()); selections=data.get('mods',{})
+    if not next(x for x in missions(ctx) if x['name']==m)['installed']: raise ValueError('Terrain not installed for '+m)
+    avail=set(mods(ctx)); selections=data.get('mods',{})
     if set(selections)-avail: raise ValueError('A selected mod is no longer available')
     client=[x for x in avail if selections.get(x)=='client']; server=[x for x in avail if selections.get(x)=='server']
-    terrain=terrain_mod_folder(m.split('.',1)[1])
+    terrain=terrain_mod_folder(m.split('.',1)[1],ctx)
     if terrain and terrain not in client: client=[terrain]+client  # required infra, not an optional admin choice
-    cfg=SERVER/'serverDZ.cfg'; txt=cfg.read_text()
+    cfg=config.server_cfg; txt=cfg.read_text()
     if not re.search(r'(template\s*=\s*")[^"]+("\s*;)',txt): raise ValueError('Could not find template line')
     new=re.sub(r'(template\s*=\s*")[^"]+("\s*;)',lambda x:x.group(1)+m+x.group(2),txt,count=1)
-    unit=DAYZ_UNIT; utxt=unit.read_text()
+    unit=config.unit_file; utxt=unit.read_text()
     line=re.search(r'^ExecStart=.*$',utxt,re.M)
     if not line: raise ValueError('Missing ExecStart')
     exec_line=line.group(0)
@@ -908,23 +982,27 @@ def apply_server(data,dry_run=False):
     newunit=utxt[:line.start()]+exec_line+utxt[line.end():]
     changed_cfg=new!=txt; changed_unit=newunit!=utxt; changed=changed_cfg or changed_unit
     if dry_run: return {'changed':changed,'restarted':False}
+    _require_revisions(data.get('revisions'),_revision_map(ctx,m),['serverDZ.cfg','unit_file'])
     if changed_cfg:
-        _write_config_text(cfg,new)
+        _write_config_text(cfg,new,ctx)
     if changed_unit:
-        _write_config_text(unit,newunit)
-        subprocess.run(['systemctl','--user','daemon-reload'],check=True)
+        _write_config_text(unit,newunit,ctx)
+        ctx.service.daemon_reload()
     restart=bool(data.get('restart',True))
-    if changed and restart: subprocess.run(['systemctl','--user','restart','dayz-server.service'],check=True)
+    if changed and restart: _restart_dayz(ctx)
     return {'changed':changed,'restarted':bool(changed and restart)}
 
-def _restart_dayz():
-    subprocess.run(['systemctl','--user','restart','dayz-server.service'],check=True)
+def _restart_dayz(instance=None):
+    ctx=_context(instance)
+    ctx.service.run(ctx.config,'restart')
 
-def _apply_configuration(data):
+def _apply_configuration(data,instance=None):
+    ctx=_context(instance)
     if not isinstance(data,dict): raise ValueError('configuration must be an object')
     restart=data.get('restart',False)
     if not isinstance(restart,bool): raise ValueError('restart must be true or false')
-    server_data={'map':data.get('map'),'mods':data.get('mods',{}),'restart':False}
+    server_data={'map':data.get('map'),'mods':data.get('mods',{}),'restart':False,
+                 'revisions':data.get('revisions')}
     settings=data.get('settings',{})
     items=data.get('items',[])
     messages_by_mission=data.get('messages_by_mission',{})
@@ -938,25 +1016,39 @@ def _apply_configuration(data):
     # Validate every section before writing any of them. Economy edits target
     # the map selected in this same form, so map switches and loot edits apply
     # together to the intended mission.
-    apply_server(server_data,dry_run=True)
-    economy_path=MISSION_ROOT/data['map']/'db'/'types.xml'
+    apply_server(server_data,dry_run=True,instance=ctx)
+    economy_path=ctx.config.mission_root/data['map']/'db'/'types.xml'
+    actual_revisions=_revision_map(ctx,data['map'])
+    required_revisions=['serverDZ.cfg','unit_file']
+    if items: required_revisions.append('types.xml:'+data['map'])
+    for mission in messages_by_mission:
+        actual_revisions['messages.xml:'+mission]=_file_revision(_messages_path(mission,ctx))
+        required_revisions.append('messages.xml:'+mission)
+    for mission in gameplay_by_mission:
+        actual_revisions['cfggameplay.json:'+mission]=_file_revision(_gameplay_path(mission,ctx))
+        required_revisions.append('cfggameplay.json:'+mission)
+    _require_revisions(data.get('revisions'),actual_revisions,required_revisions)
     if items:
-        _write_economy(items,path=economy_path,dry_run=True)
-    _write_server_settings(settings,dry_run=True)
-    for mission,xml in messages_by_mission.items(): _write_messages(mission,xml,dry_run=True)
-    for mission,gameplay in gameplay_by_mission.items(): _write_gameplay(mission,gameplay,dry_run=True)
+        _write_economy(items,path=economy_path,dry_run=True,instance=ctx)
+    _write_server_settings(settings,dry_run=True,instance=ctx)
+    for mission,xml in messages_by_mission.items(): _write_messages(mission,xml,dry_run=True,instance=ctx)
+    for mission,gameplay in gameplay_by_mission.items(): _write_gameplay(mission,gameplay,dry_run=True,instance=ctx)
 
-    economy_changed=_write_economy(items,path=economy_path) if items else False
-    settings_changed=_write_server_settings(settings) if settings else False
+    economy_changed=_write_economy(items,path=economy_path,instance=ctx) if items else False
+    settings_changed=_write_server_settings(settings,instance=ctx) if settings else False
     messages_changed=[]
     for mission,xml in messages_by_mission.items():
-        if _write_messages(mission,xml): messages_changed.append(mission)
+        if _write_messages(mission,xml,instance=ctx): messages_changed.append(mission)
     gameplay_changed=[]
     for mission,gameplay in gameplay_by_mission.items():
-        if _write_gameplay(mission,gameplay): gameplay_changed.append(mission)
-    server_result=apply_server(server_data)
+        if _write_gameplay(mission,gameplay,instance=ctx): gameplay_changed.append(mission)
+    # The shared revision check ran before any writes. Settings and economy may
+    # have legitimately changed their target files inside this operation, so
+    # refresh only the internal apply_server check to include those writes.
+    server_data['revisions']=_revision_map(ctx,data['map'])
+    server_result=apply_server(server_data,instance=ctx)
     changed=bool(economy_changed or settings_changed or messages_changed or gameplay_changed or server_result['changed'])
-    if changed and restart: _restart_dayz()
+    if changed and restart: _restart_dayz(ctx)
     return {'changed':changed,'restarted':bool(changed and restart),
             'server_changed':server_result['changed'],'economy_changed':economy_changed,
             'settings_changed':settings_changed,'messages_changed':messages_changed,
@@ -966,22 +1058,23 @@ class Handler(BaseHTTPRequestHandler):
     def respond(self,obj,status=200):
         raw=json.dumps(obj).encode(); self.send_response(status); self.send_header('Content-Type','application/json'); self.send_header('Content-Length',str(len(raw))); self.end_headers(); self.wfile.write(raw)
     def do_GET(self):
+        ctx=DEFAULT_RUNTIME
         path=urlparse(self.path).path
         if path=='/':
             data=(ROOT/'static/index.html').read_bytes(); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
-        elif path=='/api/loadouts': self.respond({'config':load_config()})
-        elif path=='/api/meta': self.respond({'items':sorted(item_classnames()),'categories':item_categories(),'maps':missions(),'mods':mods(),'map':current_map()})
-        elif path=='/api/status': self.respond(server_status())
-        elif path=='/api/home': self.respond(home_data())
-        elif path=='/api/players': self.respond({'players':known_players()})
-        elif path=='/api/settings': self.respond(_settings_payload())
+        elif path=='/api/loadouts': self.respond({'config':load_config(ctx),'revision':_file_revision(ctx.config.loadout_file)})
+        elif path=='/api/meta': self.respond({'items':sorted(item_classnames(ctx)),'categories':item_categories(ctx),'maps':missions(ctx),'mods':mods(ctx),'map':current_map(ctx),'revisions':_revision_map(ctx)})
+        elif path=='/api/status': self.respond(server_status(ctx))
+        elif path=='/api/home': self.respond(home_data(ctx))
+        elif path=='/api/players': self.respond({'players':known_players(ctx)})
+        elif path=='/api/settings': self.respond(_settings_payload(ctx))
         elif path=='/api/messages':
-            query=parse_qs(urlparse(self.path).query); mission=query.get('map',[current_map()])[0]
-            self.respond(_read_messages(mission))
+            query=parse_qs(urlparse(self.path).query); mission=query.get('map',[current_map(ctx)])[0]
+            self.respond(_read_messages(mission,ctx))
         elif path=='/api/gameplay':
-            query=parse_qs(urlparse(self.path).query); mission=query.get('map',[current_map()])[0]
-            self.respond(_read_gameplay(mission))
-        elif path=='/api/economy': self.respond(_read_economy())
+            query=parse_qs(urlparse(self.path).query); mission=query.get('map',[current_map(ctx)])[0]
+            self.respond(_read_gameplay(mission,ctx))
+        elif path=='/api/economy': self.respond(_read_economy(ctx))
         else:
             static_root=(ROOT/'static').resolve()
             candidate=(static_root/path.lstrip('/')).resolve()
@@ -992,38 +1085,44 @@ class Handler(BaseHTTPRequestHandler):
                 self.respond({'error':'not found'},404)
     def do_POST(self):
         try:
+            ctx=DEFAULT_RUNTIME
             data=json.loads(self.rfile.read(int(self.headers.get('Content-Length','0'))))
-            with lock:
+            with ctx.mutation_lock:
                 if self.path=='/api/loadouts':
-                    cfg={'default':{'items':safe_items(data.get('default',{}).get('items',[]))},'players':{}}
+                    _require_revisions(data.get('revisions'),_revision_map(ctx),['loadout_file'])
+                    cfg={'default':{'items':safe_items(data.get('default',{}).get('items',[]),instance=ctx)},'players':{}}
                     for sid,v in data.get('players',{}).items():
                         if not re.fullmatch(r'\d{17}',sid): raise ValueError('Player keys must be 17-digit Steam64 IDs')
-                        cfg['players'][sid]={'items':safe_items(v.get('items',[]))}
+                        cfg['players'][sid]={'items':safe_items(v.get('items',[]),instance=ctx)}
                     loadout_text=json.dumps(cfg,indent=2)+'\n'
-                    if not LOADOUT.exists():
-                        LOADOUT.parent.mkdir(parents=True,exist_ok=True)
+                    loadout=ctx.config.loadout_file
+                    if not loadout.exists():
+                        loadout.parent.mkdir(parents=True,exist_ok=True)
                         initial=json.dumps({'default':{'items':[]},'players':{}},indent=2)+'\n'
-                        LOADOUT.write_text(initial)
-                        _ensure_original_snapshot(LOADOUT)
-                    if LOADOUT.read_text()!=loadout_text: _write_config_text(LOADOUT,loadout_text)
-                    apply_loadout(cfg)
+                        loadout.write_text(initial)
+                        _ensure_original_snapshot(loadout)
+                    if loadout.read_text()!=loadout_text: _write_config_text(loadout,loadout_text,ctx)
+                    apply_loadout(cfg,ctx)
                 elif self.path=='/api/server':
-                    result={'ok':True,**apply_server(data)}
+                    result={'ok':True,**apply_server(data,instance=ctx)}
                 elif self.path=='/api/configuration':
-                    result={'ok':True,**_apply_configuration(data)}
+                    result={'ok':True,**_apply_configuration(data,ctx)}
                 elif self.path=='/api/settings':
                     restart=data.get('restart',False)
                     if not isinstance(restart,bool): raise ValueError('restart must be true or false')
-                    changed=_write_server_settings(data.get('settings',{}))
-                    if changed and restart: _restart_dayz()
+                    _require_revisions(data.get('revisions'),_revision_map(ctx),['serverDZ.cfg'])
+                    changed=_write_server_settings(data.get('settings',{}),instance=ctx)
+                    if changed and restart: _restart_dayz(ctx)
                     result={'ok':True,'changed':changed,'restarted':bool(changed and restart)}
                 elif self.path=='/api/restore-defaults':
-                    result={'ok':True,**_restore_defaults(data.get('restart',False))}
+                    result={'ok':True,**_restore_defaults(data.get('restart',False),ctx,data.get('revisions'))}
                 elif self.path=='/api/economy':
                     restart=data.get('restart',False)
                     if not isinstance(restart,bool): raise ValueError('restart must be true or false')
-                    changed=_write_economy(data.get('items',[]))
-                    if changed and restart: _restart_dayz()
+                    mission=current_map(ctx)
+                    _require_revisions(data.get('revisions'),_revision_map(ctx,mission),['types.xml:'+mission])
+                    changed=_write_economy(data.get('items',[]),instance=ctx)
+                    if changed and restart: _restart_dayz(ctx)
                     result={'ok':True,'changed':changed,'restarted':bool(changed and restart)}
                 else: return self.respond({'error':'not found'},404)
             self.respond(locals().get('result',{'ok':True}))

@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock, RLock
@@ -22,6 +23,38 @@ PORT_MIN, PORT_MAX = 1, 65535
 
 class RegistryError(ValueError):
     """Invalid instance registry; message is safe for local operator output."""
+
+
+class ServiceFailure(RuntimeError):
+    pass
+
+
+class SystemdUserService:
+    """Small, bounded adapter for registry-approved user service units."""
+    def __init__(self, timeout: float = 8.0):
+        self.timeout = timeout
+
+    def run(self, instance: "InstanceConfig", action: str) -> subprocess.CompletedProcess[str]:
+        if action not in {"show", "start", "stop", "restart"}:
+            raise ValueError("Unsupported service action")
+        args = ["systemctl", "--user", action, instance.unit_name]
+        if action == "show":
+            args.extend(["-p", "ActiveState", "-p", "SubState", "-p", "MainPID"])
+        try:
+            return subprocess.run(args, capture_output=True, text=True, check=True,
+                                  timeout=self.timeout)
+        except subprocess.TimeoutExpired as exc:
+            raise ServiceFailure("Service command timed out") from exc
+        except subprocess.CalledProcessError as exc:
+            # Do not reflect systemctl stderr or unit content into API errors.
+            raise ServiceFailure("Service command failed") from exc
+
+    def daemon_reload(self) -> None:
+        try:
+            subprocess.run(["systemctl", "--user", "daemon-reload"],
+                           capture_output=True, text=True, check=True, timeout=self.timeout)
+        except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as exc:
+            raise ServiceFailure("systemd daemon reload failed") from exc
 
 
 @dataclass(frozen=True)
@@ -60,6 +93,8 @@ class InstanceRuntime:
     rcon_lock: Lock = field(default_factory=Lock)
     home_lock: Lock = field(default_factory=Lock)
     history_lock: Lock = field(default_factory=Lock)
+    service: Any = field(default_factory=SystemdUserService)
+    rcon_client: Any = None
     home_cache: dict[str, Any] = field(default_factory=lambda: {"at": 0.0, "data": None})
     rcon_cache: dict[str, Any] = field(default_factory=lambda: {"at": 0.0, "data": None})
 

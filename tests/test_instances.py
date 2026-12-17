@@ -3,7 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from instances import InstanceRuntime, RegistryError, load_registry, runtime_map
+from instances import (InstanceConfig, InstanceRuntime, RegistryError, ServiceFailure,
+                       SystemdUserService, load_registry, runtime_map)
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -121,6 +122,22 @@ class InstanceRegistryTests(unittest.TestCase):
             write_registry(path, [bad], default="../alpha")
             with self.assertRaises(RegistryError):
                 load_registry(Path(temp), path, {})
+
+    def test_service_adapter_targets_exact_registered_unit_with_timeout(self):
+        registry = load_registry(REPO, REPO / "config" / "instances.example.json", environ={})
+        config = registry.instances[1]
+        adapter = SystemdUserService(timeout=2.5)
+        import subprocess
+        from unittest import mock
+        with mock.patch("instances.subprocess.run", return_value=mock.Mock(stdout="ok")) as run:
+            adapter.run(config, "restart")
+        self.assertEqual(run.call_args.args[0], ["systemctl", "--user", "restart", "dayz-server@beta.service"])
+        self.assertEqual(run.call_args.kwargs["timeout"], 2.5)
+        with self.assertRaises(ValueError):
+            adapter.run(config, "killall")
+        with mock.patch("instances.subprocess.run", side_effect=subprocess.TimeoutExpired("systemctl", 2.5)):
+            with self.assertRaises(ServiceFailure):
+                adapter.run(config, "show")
 
 
 if __name__ == "__main__":
