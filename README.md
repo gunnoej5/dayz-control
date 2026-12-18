@@ -46,6 +46,10 @@ Implementation details:
 - [Coding-model handoff and milestones](docs/V2-CODING-HANDOFF.md)
 - [V2 implementation status and evidence](docs/V2-IMPLEMENTATION-STATUS.md)
 
+## Planned: Deploy new game server
+
+[Provisioning wizard build specification](docs/V3-DEPLOY-SERVER-SPEC.md) covers local map/mod discovery, initial settings, port allocation, isolated creation and LAN-discovery acceptance. Proposed defaults require owner decisions D1–D4 before deployment writes are implemented.
+
 ## Run
 
 ```sh
