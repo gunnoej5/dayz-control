@@ -1,6 +1,6 @@
 # Deploy new game server — build specification
 
-Status: proposed defaults; owner decisions below remain open. Documentation only. Baseline: V2 at 3b0fca9. Read V2-MULTI-INSTANCE-SPEC.md, V2-CODING-HANDOFF.md and V2-OPERATIONS-RUNBOOK.md first. This extends local instance management with provisioning; it does not replace V2.
+Status: D1–D4 approved as the recommended defaults by the owner on 2026-12-19 (see "Recorded decisions"). Implementation may proceed per the milestones; track progress in V3-IMPLEMENTATION-STATUS.md. Baseline: V2 at 3b0fca9. Read V2-MULTI-INSTANCE-SPEC.md, V2-CODING-HANDOFF.md and V2-OPERATIONS-RUNBOOK.md first. This extends local instance management with provisioning; it does not replace V2.
 
 ## Owner decisions before implementing deployment writes
 
@@ -9,7 +9,14 @@ D2. Mission baseline: recommend clean, explicitly approved mission templates and
 D3. Startup: recommend Deploy creates and registers a stopped instance; separate explicit “Start and test LAN discovery” action. Autostart at host boot defaults off and is independently selectable. Confirm whether immediate startup should instead be the default.
 D4. Authorization: recommend provisioning disabled until locally enabled, plus a short-lived one-use approval token generated through an operator CLI and entered in the final confirmation. The existing panel is unauthenticated: a same-origin header does not stop another LAN client creating servers and consuming disk/RAM. Confirm local approval, or explicitly accept LAN-wide provisioning access. Do not implement new writes until this decision is recorded.
 
-Record owner answers here and remove conflicting defaults before coding affected milestones. Discovery, read-only validation, synthetic fixtures and UI design may proceed before decisions; real provisioning may not.
+### Recorded decisions (owner, 2026-12-19)
+
+- D1 — APPROVED as recommended: local-copy-only source (reflink where supported, plain copy otherwise); no hardlinks, no shared writable trees, no Steam download/Workshop in this milestone.
+- D2 — APPROVED as recommended: clean approved mission templates, fresh persistence, empty loadout presets, new secrets. Never clone a running mission's modified init.c, player gear, server config, admin lists or persistence. Block deployment when no approved clean template exists.
+- D3 — APPROVED as recommended: Deploy creates and registers a stopped instance; starting and the LAN-discovery test are a separate explicit action; boot autostart defaults off.
+- D4 — APPROVED as recommended: provisioning is disabled until locally enabled, and each deployment requires a short-lived one-use approval token minted by an operator CLI on the host and entered at final confirmation. LAN-wide unauthenticated provisioning is NOT accepted.
+
+These are binding for all milestones below.
 
 ## Goal and explicit scope
 
