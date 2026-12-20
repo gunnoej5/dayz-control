@@ -135,6 +135,13 @@ def _parse_instance(raw: Any, *, legacy: bool = False) -> InstanceConfig:
     optional = {"legacy"}
     if set(raw) - required - optional or required - set(raw):
         raise RegistryError("Instance fields do not match schema version 1")
+    if "legacy" in raw:
+        if type(raw["legacy"]) is not bool:
+            raise RegistryError("legacy must be a boolean when present")
+        if raw["legacy"] and not legacy:
+            raise RegistryError("legacy entries are only accepted through registry import")
+        if legacy and not raw["legacy"]:
+            raise RegistryError("Imported legacy entry must set legacy to true")
     instance_id = raw["id"]
     if not isinstance(instance_id, str) or not ID_PATTERN.fullmatch(instance_id):
         raise RegistryError("Instance id must match [a-z0-9][a-z0-9_-]{0,47}")
@@ -199,6 +206,8 @@ def _validate_registry(instances: list[InstanceConfig], default_id: Any) -> Inst
         raise RegistryError("Instance IDs must be unique")
     if not isinstance(default_id, str) or default_id not in ids:
         raise RegistryError("default_instance_id must name a configured instance")
+    if sum(1 for entry in instances if entry.legacy) > 1:
+        raise RegistryError("At most one imported legacy instance is allowed")
     units = [entry.unit_name for entry in instances]
     unit_files = [entry.unit_file for entry in instances]
     if len(units) != len(set(units)) or len(unit_files) != len(set(unit_files)):
@@ -303,8 +312,39 @@ def load_registry(project_root: Path, path: Path | None = None,
         raise RegistryError("Unsupported instance registry schema_version")
     if not isinstance(raw["instances"], list):
         raise RegistryError("instances must be a list")
-    instances = [_parse_instance(entry) for entry in raw["instances"]]
+    instances = []
+    for entry in raw["instances"]:
+        if not isinstance(entry, dict):
+            raise RegistryError("Each instance must be an object")
+        legacy_flag = entry.get("legacy", False)
+        if type(legacy_flag) is not bool:
+            raise RegistryError("legacy must be a boolean when present")
+        instances.append(_parse_instance(entry, legacy=legacy_flag))
     return _validate_registry(instances, raw["default_instance_id"])
+
+
+def materialize(instance: InstanceConfig) -> dict[str, Any]:
+    """Serialize one instance to the schema-version-1 registry entry shape.
+
+    Round-trips through load_registry unchanged. Used when the first explicit
+    registry is written so the imported legacy instance is preserved exactly.
+    """
+    row: dict[str, Any] = {
+        "id": instance.id, "label": instance.label,
+        "server_dir": str(instance.server_dir),
+        "unit_name": instance.unit_name,
+        "unit_file": str(instance.unit_file),
+        "profiles_dir": str(instance.profiles_dir),
+        "loadout_file": str(instance.loadout_file),
+        "game_port": instance.game_port,
+        "reserved_game_udp": list(instance.reserved_game_udp) if instance.reserved_game_udp else None,
+        "query_port": instance.query_port,
+        "rcon_port": instance.rcon_port,
+        "rcon_secret_file": str(instance.rcon_secret_file),
+    }
+    if instance.legacy:
+        row["legacy"] = True
+    return row
 
 
 def runtime_map(registry: InstanceRegistry) -> dict[str, InstanceRuntime]:

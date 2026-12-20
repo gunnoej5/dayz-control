@@ -15,7 +15,7 @@ writes are now unblocked, subject to the D4 approval-token gate.
 
 | Milestone | State | Evidence |
 |---|---|---|
-| M0 — audit and decisions | In progress | Decisions recorded. Regression tests for legacy materialization, registry parsing and global routing: pending. Supported DayZ port/query settings: pending doc verification. |
+| M0 — audit and decisions | Complete | Decisions recorded. Fixed the imported-legacy contract: `load_registry` now passes `legacy` to the parser, non-boolean/duplicate legacy entries are rejected, and `materialize()` round-trips an instance to its registry row. `tests/test_m0_regressions.py` adds 14 tests (legacy materialization, registry parsing, global routing); 36 tests pass. Port/query settings verified against the live host in V3-M0-PORT-FINDINGS.md. |
 | M1 — catalog and preview | Not started | |
 | M2 — job engine | Not started | |
 | M3 — registration and lifecycle | Not started | |
@@ -25,4 +25,4 @@ writes are now unblocked, subject to the D4 approval-token gate.
 ## Unresolved gates
 
 - Live two-instance LAN-browser acceptance (both servers listed simultaneously) remains an operator-run check; not claimable from synthetic tests.
-- Production query port for the legacy instance is unknown.
+- Production query port for the legacy instance: observed UDP 27016 (engine default; `steamQueryPort` is not set in serverDZ.cfg). Registry keeps it `null` until the operator makes it explicit. M1 must exclude 27016 from pools.
