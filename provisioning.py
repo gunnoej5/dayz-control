@@ -839,6 +839,21 @@ def _dependency_blockers(selected: list[dict[str, Any]]) -> list[dict[str, str]]
     return out
 
 
+def compute_plan_digest(slug: str, label: str, install: dict[str, Any], template: dict[str, Any],
+                        selected: list[dict[str, Any]], roles: dict[str, str], ports: dict[str, Any]) -> str:
+    """Stable digest binding identity, sources (with fingerprints), mods/roles and ports.
+
+    Shared by preview() and the job engine so a job can prove its request is
+    exactly the previewed (and operator-approved) plan.
+    """
+    digest_src = json.dumps({
+        "slug": slug, "label": label.strip(), "installation": [install["id"], install["fingerprint"]],
+        "template": [template["id"], template["fingerprint"]],
+        "mods": sorted([row["id"], row["fingerprint"], roles[row["id"]]] for row in selected),
+        "ports": ports}, sort_keys=True)
+    return hashlib.sha256(digest_src.encode()).hexdigest()
+
+
 def preview(config: ProvisioningConfig, registry: InstanceRegistry, catalog: Catalog, request: Any, *,
             observed: Callable[[], Iterable[tuple[str, int]]] | None = None,
             pending: Iterable[int] = (), disk_usage: Callable[[Path], Any] = shutil.disk_usage,
@@ -953,12 +968,7 @@ def preview(config: ProvisioningConfig, registry: InstanceRegistry, catalog: Cat
     }
     result["ok"] = not blockers
     if not blockers and plan and install and template:
-        digest_src = json.dumps({
-            "slug": slug, "label": label.strip(), "installation": [install["id"], install["fingerprint"]],
-            "template": [template["id"], template["fingerprint"]],
-            "mods": sorted([row["id"], row["fingerprint"], roles[row["id"]]] for row in selected),
-            "ports": plan.as_dict()}, sort_keys=True)
-        digest = hashlib.sha256(digest_src.encode()).hexdigest()
+        digest = compute_plan_digest(slug, label, install, template, selected, roles, plan.as_dict())
         token, expires = store.issue(catalog.fingerprint, digest)
         result["plan_token"], result["expires_at"], result["plan_digest"] = token, expires, digest
     return result

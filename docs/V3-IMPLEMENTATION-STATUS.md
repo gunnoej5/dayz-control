@@ -17,10 +17,21 @@ writes are now unblocked, subject to the D4 approval-token gate.
 |---|---|---|
 | M0 — audit and decisions | Complete | Decisions recorded. Fixed the imported-legacy contract: `load_registry` now passes `legacy` to the parser, non-boolean/duplicate legacy entries are rejected, and `materialize()` round-trips an instance to its registry row. `tests/test_m0_regressions.py` adds 14 tests (legacy materialization, registry parsing, global routing); 36 tests pass. Port/query settings verified against the live host in V3-M0-PORT-FINDINGS.md. |
 | M1 — catalog and preview | Complete (read-only) | New `provisioning.py`: strict config loader (missing file => disabled; invalid/group-writable file => error, never a default allowlist), read-only catalog scanner (installations, templates, mods; opaque ids, relative names, fingerprints, TTL cache, no absolute paths), shared/standalone terrain pairing, capacity estimate, port allocator (first-free, `secrets` randomize, manual validation; typed `PoolExhausted`/`PortConflict`/`InvalidPort`; legacy 27016 excluded) and `preview()` with expiring catalog-bound plan tokens. `tests/test_provisioning.py` adds 30 tests; `python3 -m pytest -q tests`: 66 passed (36 existing + 30). Limitations: dependency check is name-matching on `requiredAddons` only (best effort, unresolved => blocker); fingerprints use bounded mtime+size walks (200k files/tree; larger trees flagged approximate); symlinks/hardlinks/special files inside a mod or template mark it unavailable; ephemeral-range exclusion is optional (injectable, not default in preview); default `ss` listener probe is untested against a live host; no HTTP routes, no writes, token store is in-memory and single-process; mod `server` role needs no key but `client` role requires a .bikey. |
-| M2 — job engine | Not started | |
+| M2 — job engine | Complete (engine only; no HTTP, nothing started) | New `jobs.py`: `JobStore` (0700 state root, one atomic JSON journal per job), `ApprovalStore` + `python3 -m jobs mint-approval` (sha256-hashed, 10-min, plan-digest-bound, single-use), single-worker engine with idempotency keys and a shared provisioning lock, ten resumable phases (validate, preflight, reserve, stage, copy, configure, verify, publish, install_unit, register), allowlist/denylist manifest, reflink/copy_file_range/copy2 copier (injectable), fresh serverDZ.cfg/BattlEye cfg/rcon secret/empty loadout/unit text, injectable unit installer, registry merge with file lock, disk-revision compare, backup and full re-validation, journal-driven rollback and `reconcile_all()`. `provisioning.compute_plan_digest` factored out of `preview()` (behaviour unchanged). `tests/test_jobs.py`: 34 tests incl. injected failure and simulated crash after every phase (source hash, registry bytes, residue, ports), mid-copy cancel/crash, drift, source-change-mid-copy, disk, registry conflicts, retry. Limitations: approval/plan tokens and passwords live only in memory, so a job interrupted by a restart is rolled back and must be retried with fresh tokens; a failure after `register` is treated as committed (finish, never undo); the plan-token store is in-process; FICLONE reflink path untested on a reflink filesystem (fallback tested); unit text is checked by shlex, not by `systemd-analyze verify`; `max_instances`/ports re-checked at reserve against observed listeners only via injected probe; HTTP wiring, runtime refresh and start are M3/M4. |
 | M3 — registration and lifecycle | Not started | |
 | M4 — fleet wizard | Not started | |
 | M5 — acceptance and docs | Not started | |
+
+## Added scope (owner request 2026-12-23)
+
+- **Per-instance server logs on the control plane.** Scoped read-only route
+  `GET /api/instances/{id}/logs?file=rpt|script|error|adm|console&tail=N`
+  (bounded tail, newest file of each kind under the instance's profiles dir,
+  no path parameter, output sanitized of Steam64/uid/IP:port tokens unless an
+  explicit `raw=1` same-origin request) plus a "Logs" tab on the instance
+  page with a login-state filter (LoginMachine/StateMachine/kicked lines).
+  Motivation: a WaitAuthPlayerLoginState kick was only diagnosable by shelling
+  into the host. Target: M3 (route) and M4 (UI).
 
 ## Unresolved gates
 
