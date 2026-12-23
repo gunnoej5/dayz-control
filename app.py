@@ -8,12 +8,28 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 import xml.etree.ElementTree as ET
-from instances import InstanceConfig, InstanceRuntime, ServiceFailure, load_registry, runtime_map
+from instances import InstanceConfig, InstanceRuntime, ServiceFailure
+import a2s, listeners, serverlogs
+import jobs as J
+import provisioning as P
+from registry_manager import RegistryManager
 
 ROOT = Path(__file__).resolve().parent
-REGISTRY = load_registry(ROOT)
-RUNTIMES = runtime_map(REGISTRY)
-DEFAULT_RUNTIME = RUNTIMES[REGISTRY.default_instance_id]
+# Thin module-level views of the RegistryManager snapshot. The manager swaps them
+# atomically on reload(); request code reads them once per request (_target) and
+# then holds the runtime object. Tests may mock.patch these names.
+REGISTRY = RUNTIMES = DEFAULT_RUNTIME = None
+
+def _publish_snapshot(snap):
+    global REGISTRY, RUNTIMES, DEFAULT_RUNTIME
+    REGISTRY, RUNTIMES, DEFAULT_RUNTIME = snap.registry, snap.runtimes, snap.default_runtime
+
+MANAGER = RegistryManager(ROOT, on_swap=_publish_snapshot)
+MANAGER.load()
+AUTOSTART_WORKER = False   # __main__ sets True; tests never spawn the provisioning thread
+LISTENER_PROBE = listeners.listeners_with_pids
+PROC_OWNER = listeners.pid_belongs_to_unit
+A2S_QUERY = a2s.query_info
 START, END = '// >>> DAYZ-CONTROL GENERATED LOADOUT START', '// >>> DAYZ-CONTROL GENERATED LOADOUT END'
 
 def _context(instance=None):
@@ -1111,7 +1127,7 @@ def _fleet_row(ctx):
                          'fps':logged['fps'],'scope':'process'},
             'endpoints':{'game_udp_port':config.game_port,'query_udp_port':config.query_port,
                          'rcon_port':'loopback-only'},
-            'warnings':warnings,
+            'warnings':warnings,'lan_acceptance':_lan_latest(ctx),
         }
     except Exception:
         return {'id':config.id,'label':config.label,'available':False,'state':'unknown',
@@ -1130,6 +1146,151 @@ def fleet_overview():
         rows=list(pool.map(_fleet_row,runtimes))
     return {'default_instance_id':REGISTRY.default_instance_id,'instances':rows}
 
+# ---------------------------------------------------------------- V3 M3 ----
+LAN_RESULTS = ('listed','joined','not_listed','join_failed')
+LAN_FILE = 'dayz-control-lan-acceptance.json'
+PROVISIONING = None
+_PROV_LOCK = threading.Lock()
+PROC_ALIVE = lambda pid: Path('/proc/'+str(pid)).exists()
+
+class ProvisioningService:
+    """Lazily built provisioning stack; enabled only with an operator config in local_token mode."""
+    def __init__(self, config=None, reason='', engine=None, tokens=None):
+        self.config=config; self.reason=reason; self.engine=engine
+        self.tokens=tokens; self.scanner=getattr(engine,'scanner',None)
+    @property
+    def enabled(self): return self.engine is not None and self.config is not None and self.config.writes_enabled
+
+def _build_provisioning():
+    try: config=P.load_config(ROOT)
+    except P.ProvisioningError as exc: return ProvisioningService(reason='Provisioning config is invalid: '+str(exc))
+    if config is None: return ProvisioningService(reason='Provisioning is not configured on this host')
+    if not config.writes_enabled: return ProvisioningService(config=config,reason='Provisioning is disabled (authorization_mode is not local_token)')
+    state=J.default_state_root(ROOT)
+    scanner=P.CatalogScanner(config); tokens=P.DEFAULT_TOKENS
+    engine=J.ProvisioningEngine(config,scanner,J.JobStore(state),J.ApprovalStore(state),tokens,
+                                J.DirUnitInstaller(),ROOT,MANAGER.path,manager=MANAGER)
+    return ProvisioningService(config,'',engine,tokens)
+
+def _provisioning():
+    global PROVISIONING
+    with _PROV_LOCK:
+        if PROVISIONING is None: PROVISIONING=_build_provisioning()
+        return PROVISIONING
+
+def start_worker():
+    """Start the single provisioning worker (idempotent). Never called implicitly under test."""
+    svc=_provisioning()
+    if svc.enabled: svc.engine.start()
+    return svc.enabled
+
+def startup_provisioning():
+    svc=_provisioning()
+    if not svc.enabled: return []
+    touched=svc.engine.reconcile_all(); start_worker(); return touched
+
+def _show_props(ctx):
+    try:
+        out=ctx.service.run(ctx.config,'show').stdout
+        return dict(l.split('=',1) for l in str(out).strip().splitlines() if '=' in l)
+    except Exception: return {}
+
+def _selected_ports(config):
+    return {'game_udp_block':list(config.reserved_game_udp) if config.reserved_game_udp else None,
+            'query_udp_port':config.query_port,'rcon_udp_port':config.rcon_port}
+
+def _port_set(config):
+    ports=set()
+    if config.reserved_game_udp: ports.update(range(config.reserved_game_udp[0],config.reserved_game_udp[1]+1))
+    elif config.game_port: ports.add(config.game_port)
+    for p in (config.query_port,config.rcon_port):
+        if p is not None: ports.add(p)
+    return ports
+
+def _observed_for(ctx,main_pid):
+    rows=LISTENER_PROBE(); wanted=_port_set(ctx.config); out=[]
+    for proto,port,pid in rows:
+        if proto!='udp' or port not in wanted: continue
+        owned=pid is not None and PROC_OWNER(pid,ctx.config.unit_name,main_pid)
+        out.append({'proto':proto,'port':port,'owned_by_instance':bool(owned),'owner_known':pid is not None})
+    return sorted(out,key=lambda r:r['port'])
+
+def start_with_preflight(ctx):
+    props=_show_props(ctx); pid=props.get('MainPID','0'); main_pid=int(pid) if pid.isdigit() and int(pid)>0 else None
+    try: before=_observed_for(ctx,main_pid)
+    except listeners.ListenerError:
+        raise RequestFailure('Could not inspect host listeners; start refused',503,'listener_probe_failed')
+    foreign=[r['port'] for r in before if not r['owned_by_instance']]
+    if foreign:
+        raise RequestFailure('Port(s) '+', '.join(map(str,sorted(set(foreign))))+' are held by a process that is not this instance; nothing was started or stopped',409,'port_conflict')
+    ctx.service.run(ctx.config,'start')
+    try: after=_observed_for(ctx,main_pid); note=None
+    except listeners.ListenerError: after=None; note='Post-start listener inspection failed'
+    return {'ok':True,'requested_action':'start','command_completed':True,'mission_ready':None,
+            'preflight':{'conflicts':[],'observed_before':before},
+            'selected_ports':_selected_ports(ctx.config),'observed_sockets':after,
+            'message':'systemd accepted the start; sockets may bind later. Check /readiness for mission and query state.'+(' '+note if note else '')}
+
+def _cfg_hostname(config):
+    try: text=config.server_cfg.read_text(errors='replace')
+    except OSError: return None
+    m=re.search(r'^\s*hostname\s*=\s*"([^"\r\n]*)"',text,re.M)
+    return m.group(1) if m else None
+
+def readiness(ctx):
+    config=ctx.config; props=_show_props(ctx)
+    state=props.get('ActiveState'); pid=props.get('MainPID')
+    active={'ok':(state=='active' and props.get('SubState')=='running') if state else None,
+            'reason':('systemd '+state+'/'+props.get('SubState','?')) if state else 'Service state unavailable (unverified)'}
+    pid_ok=None
+    if pid is not None and pid.isdigit():
+        pid_ok=int(pid)>0 and bool(PROC_ALIVE(pid))
+    running={'ok':pid_ok,'reason':'main process present' if pid_ok else ('no main process' if pid_ok is False else 'unverified')}
+    ev=serverlogs.readiness_evidence(config.profiles_dir)
+    mission={'ok':ev['mission_ready'],'reason':('marker: '+ev['marker']) if ev.get('marker') else ev.get('reason'),
+             'log':ev.get('log'),'failures':ev.get('failures',[]),
+             'note':'RPT marker wording is DayZ-version dependent; not observed is not proof of failure'}
+    if config.query_port is None:
+        query={'ok':None,'reason':'Query port is unknown; unverified'}
+    else:
+        res=A2S_QUERY('127.0.0.1',config.query_port,expected_name=_cfg_hostname(config))
+        info=res.get('info') or {}
+        query={'ok':True if res['verified'] else None,'reason':res['reason'],
+               'info':{k:info.get(k) for k in ('name','map','players','max_players','version')} if info else None,
+               'note':'A local reply is not proof of LAN browser listing'}
+    return {'service_active':active,'process_running':running,'mission_ready':mission,
+            'query_reachable_local':query,'selected_ports':_selected_ports(config),
+            'lan_acceptance':lan_acceptance_summary(ctx)}
+
+def _lan_read(config):
+    try:
+        data=json.loads((config.profiles_dir/LAN_FILE).read_text())
+        return data if isinstance(data,list) else []
+    except (OSError,ValueError): return []
+
+def lan_acceptance_summary(ctx):
+    rows=_lan_read(ctx.config)
+    return {'source':'operator_reported','latest':rows[-1] if rows else None,'count':len(rows)}
+
+def record_lan_acceptance(ctx,data):
+    version=data.get('client_version'); result=data.get('result'); notes=data.get('notes','')
+    if not isinstance(version,str) or not version.strip() or len(version)>64 or re.search(r'[\x00-\x1f]',version):
+        raise ValueError('client_version must be 1 to 64 printable characters')
+    if result not in LAN_RESULTS: raise ValueError('result must be one of '+', '.join(LAN_RESULTS))
+    if not isinstance(notes,str) or len(notes)>500: raise ValueError('notes must be text of at most 500 characters')
+    notes=re.sub(r'[\x00-\x08\x0b-\x1f]','',notes)
+    entry={'at':datetime.now().astimezone().isoformat(timespec='seconds'),'instance_id':ctx.config.id,
+           'client_version':version.strip(),'result':result,'notes':notes,'source':'operator_reported'}
+    with ctx.history_lock:
+        rows=(_lan_read(ctx.config)+[entry])[-50:]
+        ctx.config.profiles_dir.mkdir(parents=True,exist_ok=True)
+        J.atomic_write(ctx.config.profiles_dir/LAN_FILE,(json.dumps(rows,indent=1)+'\n').encode(),0o600)
+    return entry
+
+def _lan_latest(ctx):
+    try: return lan_acceptance_summary(ctx)
+    except Exception: return {'source':'operator_reported','latest':None,'count':0}
+
 class RequestFailure(Exception):
     def __init__(self,message,status,code=None):
         super().__init__(message); self.status=status; self.code=code
@@ -1145,7 +1306,17 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(raw)
 
     def _error(self,error):
-        if isinstance(error,RequestFailure):
+        if isinstance(error,J.ProvisioningDisabled):
+            self.respond({'error':str(error),'code':'provisioning_disabled'},503)
+        elif isinstance(error,J.RegistryConflict):
+            self.respond({'error':str(error),'code':'registry_conflict'},409)
+        elif isinstance(error,J.JobNotFound):
+            self.respond({'error':'Unknown job','code':'job_not_found'},404)
+        elif isinstance(error,(J.ApprovalError,P.PlanTokenError)):
+            self.respond({'error':str(error),'code':'authorization_failed'},403)
+        elif isinstance(error,P.ProvisioningError):
+            self.respond({'error':J.sanitize_error(error),'code':'provisioning_error'},400)
+        elif isinstance(error,RequestFailure):
             self.respond({'error':str(error),'code':error.code},error.status)
         elif isinstance(error,RevisionConflict):
             self.respond({'error':str(error),'code':'revision_conflict'},409)
@@ -1161,6 +1332,10 @@ class Handler(BaseHTTPRequestHandler):
     def _target(self,method):
         path=urlparse(self.path).path
         if path=='/api/instances' and method=='GET': return None,'fleet',True
+        if path=='/api/provisioning' or path.startswith('/api/provisioning/'):
+            # Global routes are claimed by do_GET/do_POST before this alias logic; reaching
+            # here means nothing matched: never fall back to the legacy alias.
+            raise RequestFailure('Unknown provisioning route',404,'not_found')
         if path.startswith('/api/instances/'):
             pieces=path.strip('/').split('/')
             if len(pieces)!=4 or pieces[0:2]!=['api','instances']:
@@ -1175,13 +1350,14 @@ class Handler(BaseHTTPRequestHandler):
             return DEFAULT_RUNTIME,path[len('/api/'):],False
         return None,None,False
 
-    def _json_body(self):
+    def _json_body(self,limit=None):
+        limit=limit or self.max_body_bytes
         try: length=int(self.headers.get('Content-Length','0'))
         except ValueError: raise RequestFailure('Invalid Content-Length',400,'invalid_request')
         if length<1:
             raise RequestFailure('A JSON request body is required',400,'invalid_json')
-        if length>self.max_body_bytes:
-            raise RequestFailure('Request body exceeds 2 MiB',413,'body_too_large')
+        if length>limit:
+            raise RequestFailure('Request body exceeds '+str(limit//1024)+' KiB',413,'body_too_large')
         try: data=json.loads(self.rfile.read(length))
         except (json.JSONDecodeError,UnicodeError): raise RequestFailure('Request body must be valid JSON',400,'invalid_json')
         if not isinstance(data,dict): raise RequestFailure('Request body must be a JSON object',400,'invalid_json')
@@ -1193,6 +1369,60 @@ class Handler(BaseHTTPRequestHandler):
         origin=self.headers.get('Origin'); host=self.headers.get('Host','')
         if not origin or urlparse(origin).netloc.casefold()!=host.casefold():
             raise RequestFailure('Cross-origin mutation rejected',403,'request_forbidden')
+
+    max_provisioning_body=64*1024
+
+    def _require_app_header(self):
+        if self.headers.get('X-DayZ-Control')!='1':
+            raise RequestFailure('Required application request header is missing',403,'request_forbidden')
+        origin=self.headers.get('Origin')
+        if origin and urlparse(origin).netloc.casefold()!=self.headers.get('Host','').casefold():
+            raise RequestFailure('Cross-origin request rejected',403,'request_forbidden')
+
+    def _provisioning_get(self,path):
+        svc=_provisioning(); pieces=path.strip('/').split('/')
+        if pieces==['api','provisioning','catalog']:
+            if not svc.enabled:
+                return {'enabled':False,'reason':svc.reason,'catalog':None,'catalog_fingerprint':None}
+            catalog=svc.scanner.scan()
+            return {'enabled':True,'reason':None,'catalog':catalog.public,'catalog_fingerprint':catalog.fingerprint}
+        if pieces==['api','provisioning','jobs']:
+            if not svc.enabled: raise J.ProvisioningDisabled(svc.reason)
+            return {'jobs':[J.public_view(j) for j in svc.engine.store.all()]}
+        if len(pieces)==4 and pieces[:3]==['api','provisioning','jobs']:
+            if not svc.enabled: raise J.ProvisioningDisabled(svc.reason)
+            return svc.engine.get(pieces[3])
+        raise RequestFailure('Unknown provisioning route',404,'not_found')
+
+    def _provisioning_post(self,path):
+        self._verify_same_origin()
+        svc=_provisioning(); pieces=path.strip('/').split('/'); status=200
+        known=pieces in (['api','provisioning','preview'],['api','provisioning','jobs']) or (
+            len(pieces)==5 and pieces[:3]==['api','provisioning','jobs'] and pieces[4]=='cancel')
+        if not known: raise RequestFailure('Unknown provisioning route',404,'not_found')
+        data=self._json_body(self.max_provisioning_body)
+        if not svc.enabled: raise J.ProvisioningDisabled(svc.reason)
+        engine=svc.engine
+        if pieces[2]=='preview':
+            catalog=svc.scanner.scan()
+            req=data.get('request',data)
+            result=P.preview(svc.config,MANAGER.snapshot.registry,catalog,req,pending=engine.pending_ports(),store=svc.tokens)
+        elif pieces[-1]=='cancel':
+            result=engine.cancel(pieces[3])
+        else:
+            key=data.get('idempotency_key')
+            if not isinstance(data.get('request'),dict): raise ValueError('request object is required')
+            secret_inputs=data.get('secrets')
+            if secret_inputs is not None and not isinstance(secret_inputs,dict): raise ValueError('secrets must be an object')
+            existing=engine.store.find_key(key) if isinstance(key,str) else None
+            if existing is not None: job=existing
+            else:
+                fingerprint,digest=svc.tokens.lookup(data.get('plan_token'))
+                job=engine.submit(data['request'],idempotency_key=key,plan_token=data['plan_token'],plan_digest=digest,
+                                  catalog_fingerprint=fingerprint,approval_token=data.get('approval_token'),secret_inputs=secret_inputs)
+                if AUTOSTART_WORKER: start_worker()
+            result=J.public_view(job); status=202
+        return result,status
 
     @staticmethod
     def _confirm(data,ctx):
@@ -1207,6 +1437,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8')
                 self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(data)))
                 self.end_headers(); self.wfile.write(data); return
+            if path=='/api/provisioning' or path.startswith('/api/provisioning/'):
+                return self.respond(self._provisioning_get(path))
             ctx,suffix,scoped=self._target('GET')
             if suffix=='fleet': return self.respond(fleet_overview())
             if ctx is None:
@@ -1220,7 +1452,9 @@ class Handler(BaseHTTPRequestHandler):
             if suffix=='loadouts': result={'config':load_config(ctx),'revision':_file_revision(ctx.config.loadout_file)}
             elif suffix=='meta': result={'items':sorted(item_classnames(ctx)),'categories':item_categories(ctx),'maps':missions(ctx),'mods':mods(ctx),'map':current_map(ctx),'revisions':_revision_map(ctx)}
             elif suffix=='status': result=server_status(ctx)
-            elif suffix=='home': result=home_data(ctx)
+            elif suffix=='home': result={**home_data(ctx),'lan_acceptance':_lan_latest(ctx)}
+            elif suffix=='readiness': result=readiness(ctx)
+            elif suffix=='logs': result=self._logs(ctx,query)
             elif suffix=='players': result={'players':known_players(ctx)}
             elif suffix=='settings': result=_settings_payload(ctx)
             elif suffix=='messages':
@@ -1232,9 +1466,27 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(result,instance_id=ctx.config.id if scoped else None)
         except Exception as error: self._error(error)
 
+    def _logs(self,ctx,query):
+        if set(query)-{'file','tail','raw','filter'}: raise ValueError('Unsupported log parameter')
+        kind=query.get('file',['rpt'])[0]
+        if kind not in serverlogs.KINDS: raise ValueError('file must be one of '+', '.join(serverlogs.KINDS))
+        try: tail=int(query.get('tail',[serverlogs.DEFAULT_TAIL])[0])
+        except ValueError: raise ValueError('tail must be an integer')
+        if not 1<=tail<=serverlogs.MAX_TAIL: raise ValueError('tail must be 1 to '+str(serverlogs.MAX_TAIL))
+        flt=query.get('filter',[None])[0]
+        if flt not in (None,'login'): raise ValueError('filter must be login')
+        raw=query.get('raw',['0'])[0]
+        if raw not in ('0','1'): raise ValueError('raw must be 0 or 1')
+        if raw=='1': self._require_app_header()
+        return serverlogs.read_log(ctx.config.profiles_dir,kind,tail,raw=raw=='1',login_only=flt=='login')
+
     def do_POST(self):
         scoped=False; ctx=None
         try:
+            path=urlparse(self.path).path
+            if path=='/api/provisioning' or path.startswith('/api/provisioning/'):
+                result,status=self._provisioning_post(path)
+                return self.respond(result,status)
             self._verify_same_origin()
             ctx,suffix,scoped=self._target('POST')
             if ctx is None: raise RequestFailure('Unknown API route',404,'not_found')
@@ -1249,6 +1501,10 @@ class Handler(BaseHTTPRequestHandler):
                     result={'ok':True,'requested_action':action,'command_completed':True,
                             'mission_ready':None,'players':{'count':players['count'],'available':players['available']},
                             'message':'systemd accepted the action; mission readiness is not yet verified'}
+                elif suffix=='start':
+                    self._confirm(data,ctx); result=start_with_preflight(ctx)
+                elif suffix=='lan-acceptance':
+                    result={'ok':True,'recorded':record_lan_acceptance(ctx,data)}
                 elif suffix=='loadouts':
                     self._confirm(data,ctx)
                     _require_revisions(data.get('revisions'),_revision_map(ctx),['loadout_file'])
@@ -1303,6 +1559,9 @@ if __name__=='__main__':
     if sys.argv[1:] == ['--validate-instances']:
         from instances import validate_cli
         raise SystemExit(validate_cli(ROOT))
+    AUTOSTART_WORKER=True
+    try: startup_provisioning()
+    except Exception as exc: print('Provisioning startup skipped:',type(exc).__name__,flush=True)
     os.chdir(ROOT); print('DayZ control listening on 0.0.0.0:9797',flush=True)
     def sample_home_periodically():
         while True:

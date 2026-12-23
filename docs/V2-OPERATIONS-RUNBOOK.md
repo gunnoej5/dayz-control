@@ -93,6 +93,20 @@ provision an installation/unit, download Steam content, or verify client-side
 discovery. Those remain operator preflight and acceptance tasks. Never report a
 candidate query port or a successful direct-connect as verified LAN discovery.
 
+## V3 M3 routes (development branch)
+
+Global (any fleet size, same-origin header on POST): `GET /api/provisioning/catalog`
+(`enabled:false` + reason when unconfigured), `POST /api/provisioning/preview`,
+`POST /api/provisioning/jobs` (202 + job id), `GET /api/provisioning/jobs[/{id}]`,
+`POST /api/provisioning/jobs/{id}/cancel`. Unknown `/api/provisioning/*` is 404.
+
+Scoped under `/api/instances/{id}/`: `POST start` (refuses with 409 `port_conflict`
+if another process holds its ports; never kills anything), `GET readiness`
+(service, process, mission marker from RPT, local A2S query; unverified is null),
+`POST lan-acceptance` (operator-reported, `client_version`, `result`, `notes`),
+`GET logs?file=rpt|script|error|adm|console&tail=N[&filter=login]` (sanitized;
+`raw=1` needs the app header). The mission-ready markers are version dependent.
+
 ## Rollback
 
 Rollback should affect the panel/registry or the specifically approved new

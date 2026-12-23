@@ -800,6 +800,14 @@ class PlanTokenStore:
             self._tokens[token] = (expires, catalog_fingerprint, plan_digest)
             return token, expires
 
+    def lookup(self, token: Any) -> tuple[str, str]:
+        """Non-consuming: (catalog_fingerprint, plan_digest) for a live token."""
+        with self._lock:
+            record = self._tokens.get(token) if isinstance(token, str) else None
+            if record is None or record[0] <= self.clock():
+                raise PlanTokenError("Preview token is unknown or expired")
+            return record[1], record[2]
+
     def validate(self, token: Any, catalog_fingerprint: str, plan_digest: str | None = None,
                  consume: bool = False) -> None:
         with self._lock:

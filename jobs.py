@@ -705,7 +705,9 @@ class ProvisioningEngine:
                  disk_usage: Callable[[Path], Any] = shutil.disk_usage,
                  fault_hook: Callable[[str], None] | None = None,
                  registry_hook: Callable[[], None] | None = None,
-                 lock: threading.RLock | None = None, ephemeral: tuple[int, int] | None = None):
+                 lock: threading.RLock | None = None, ephemeral: tuple[int, int] | None = None,
+                 manager: Any = None):
+        self.manager = manager      # RegistryManager (duck-typed): reload() after registration
         self.config, self.scanner, self.store = config, scanner, store
         self.approvals, self.plan_tokens, self.installer = approvals, plan_tokens, installer
         self.project_root, self.registry_path = Path(project_root), Path(registry_path)
@@ -878,6 +880,8 @@ class ProvisioningEngine:
 
     def _finish_success(self, job: dict[str, Any]) -> None:
         self._remove_staging_leftovers(job)
+        if not job.get("runtime_refreshed"):
+            self._refresh_runtime(job)
         job.update({"status": "succeeded", "phase": "done", "reservation_active": False, "error": None,
                     "cleaned": True})
         self.store.save(job)
@@ -1219,6 +1223,18 @@ class ProvisioningEngine:
                            expected_revision=job["registry_revision"], environ=self.environ,
                            hook=self.registry_hook, backup_tag=job["id"][:8])
         job["registered"] = True
+        self._refresh_runtime(job)
+
+    def _refresh_runtime(self, job: dict[str, Any]) -> None:
+        """Make the registered instance visible without a panel restart. Never fails the job:
+        the registry write is already committed; a later reload picks it up."""
+        if self.manager is None:
+            return
+        try:
+            self.manager.reload()
+            job["runtime_refreshed"] = True
+        except Exception:
+            job["runtime_refreshed"] = False
 
     # -- recovery ----------------------------------------------------------
     def _is_registered(self, job: dict[str, Any]) -> bool:
