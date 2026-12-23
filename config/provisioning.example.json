@@ -1,0 +1,39 @@
+{
+  "approved_install_roots": [
+    "/srv/dayz-sources/installations"
+  ],
+  "approved_mod_roots": [
+    "/srv/dayz-sources/mods"
+  ],
+  "template_roots": [
+    "/srv/dayz-sources/mission-templates"
+  ],
+  "target_parent": "/srv/dayz-instances",
+  "port_pools": {
+    "game": [
+      [
+        2402,
+        2999
+      ],
+      [
+        3402,
+        3999
+      ]
+    ],
+    "query": [
+      [
+        27026,
+        27099
+      ]
+    ],
+    "rcon": [
+      [
+        28026,
+        28099
+      ]
+    ]
+  },
+  "disk_reserve_bytes": 21474836480,
+  "max_instances": 8,
+  "authorization_mode": "disabled"
+}
