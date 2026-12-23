@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -24,6 +25,7 @@ class DemoService:
     def run(self, config, action: str):
         if action == "start" or action == "restart":
             self.online = True
+            write_demo_logs(Path(config.profiles_dir))
         elif action == "stop":
             self.online = False
 
@@ -32,7 +34,7 @@ class DemoService:
 
         result = Result()
         result.stdout = (
-            "ActiveState=active\nSubState=running\nMainPID=0\n"
+            f"ActiveState=active\nSubState=running\nMainPID={os.getpid()}\n"
             if self.online else
             "ActiveState=inactive\nSubState=dead\nMainPID=0\n"
         )
@@ -117,6 +119,7 @@ def _build_instance(root: Path, instance_id: str, label: str, terrain: str,
         '12:05:00 Player "Synthetic Guest" (steamID=22222222222222222) is connected\n'
         "Server: FPS 48.5\nServer: Memory 5120 MB\n", encoding="utf-8")
 
+    write_demo_logs(profiles)
     for path in (server_cfg, unit, database / "types.xml", database / "messages.xml",
                  mission / "cfggameplay.json", mission / "init.c"):
         _copy_original(path)
@@ -135,6 +138,146 @@ def _build_instance(root: Path, instance_id: str, label: str, terrain: str,
         "rcon_port": query_port + 10000,
         "rcon_secret_file": str(profiles / "demo-only-secret-path"),
     }
+
+
+# ---------------------------------------------------------------- V3 M4 ----
+DEMO_APPROVAL_TOKEN = "demo-approval-token"
+DEMO_LOG_LINES = (
+    '12:00:01.100 Mission read.\n'
+    '12:00:02.200 Player connect enabled\n'
+    '12:03:10.300 Player "Demo Survivor" (steamID=76561198000000001) is connected\n'
+    '12:03:10.310 Player "Demo Survivor" (id=76561198000000001) from 192.168.1.50:2304 has connected\n'
+    '12:04:00.400 LoginMachine::WaitAuthPlayerLoginState player 76561198000000002 '
+    '(uid=AbCdEfGhIjKlMnOpQrStUv==) kicked from server from 192.168.1.77:51234\n'
+    '12:05:00.500 StateMachine: player 76561198000000002 reconnecting from 10.0.0.9\n'
+    'Server: FPS 47.0\n'
+)
+
+
+def write_demo_logs(profiles: Path) -> None:
+    """Synthetic log files with fake Steam64 IDs/IPs so redaction is visible."""
+    profiles.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().astimezone().strftime("%Y-%m-%d_%H-%M-%S")
+    if not list(profiles.glob("*.RPT")):
+        (profiles / (stamp + ".RPT")).write_text(DEMO_LOG_LINES, encoding="utf-8")
+    if not list(profiles.glob("*.ADM")):
+        (profiles / (stamp + ".ADM")).write_text(
+            '12:03:10 | Player "Demo Survivor" (id=76561198000000001) is connected\n'
+            '12:09:00 | Player "Demo Survivor" (id=76561198000000001) has been disconnected\n',
+            encoding="utf-8")
+    if not list(profiles.glob("script_*.log")):
+        (profiles / ("script_" + stamp + ".log")).write_text(
+            "12:00:03 Demo script log line\n", encoding="utf-8")
+    if not list(profiles.glob("error_*.log")):
+        (profiles / ("error_" + stamp + ".log")).write_text("(no errors)\n", encoding="utf-8")
+    console = profiles / "server_console.log"
+    if not console.exists():
+        console.write_text("console: server ready for 192.168.1.50 (synthetic)\n", encoding="utf-8")
+
+
+class DemoApprovals:
+    """Mixin factory result: accepts the documented demo token, else real hashed tokens."""
+
+
+def make_demo_approvals(state_root):
+    import jobs as J
+
+    class Approvals(J.ApprovalStore):
+        def check(self, token, plan_digest):
+            if token == DEMO_APPROVAL_TOKEN:
+                return None
+            return super().check(token, plan_digest)
+
+        def consume(self, token, plan_digest):
+            if token == DEMO_APPROVAL_TOKEN:
+                return None
+            return super().consume(token, plan_digest)
+
+    return Approvals(state_root)
+
+
+def seed_sources(root: Path) -> dict:
+    """Synthetic approved roots: one installation, two templates, two mods (one unavailable)."""
+    base = root / "sources"
+    inst = base / "installs" / "dz-demo-1.27"
+    files = {
+        inst / "DayZServer_x64": b"#!/bin/true\n",
+        inst / "addons" / "ai.pbo": b"a" * 4096,
+        inst / "addons" / "worlds_chernarusplus_data.pbo": b"w" * 2048,
+        inst / "keys" / "dayz.bikey": b"key",
+        inst / "dta" / "core.pbo": b"c" * 1024,
+        base / "templates" / "dayzOffline.chernarusplus" / "db" / "types.xml": b"<types/>\n",
+        base / "templates" / "dayzOffline.chernarusplus" / "db" / "messages.xml": b"<messages/>\n",
+        base / "templates" / "dayzOffline.sakhal" / "db" / "types.xml": b"<types/>\n",
+        base / "mods" / "@CF" / "addons" / "cf.pbo": b"c" * 512,
+        base / "mods" / "@CF" / "keys" / "cf.bikey": b"key",
+        base / "mods" / "@CF" / "meta.cpp": b'name = "Community Framework";\n',
+        base / "mods" / "@Dep" / "addons" / "d.pbo": b"d" * 128,
+        base / "mods" / "@Dep" / "mod.cpp": b'requiredAddons[] = {"CF"};\n',
+        base / "mods" / "@Broken" / "meta.cpp": b'name = "Broken";\n',   # no addons dir => unavailable
+    }
+    for path, data in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    os.chmod(inst / "DayZServer_x64", 0o755)
+    return {"installs": base / "installs", "templates": base / "templates", "mods": base / "mods"}
+
+
+def make_fake_copier(delay: float):
+    def copier(src, dst):
+        time.sleep(delay)
+        shutil.copyfile(src, dst)
+        return os.path.getsize(dst)
+    return copier
+
+
+def build_provisioning(root: Path, manager, delay: float = 0.6):
+    """Fake provisioning stack: synthetic roots, slow fake copier, demo approval token,
+    unit files into a temp dir with a no-op daemon-reload. Returns (config, engine)."""
+    import jobs as J
+    import provisioning as P
+    roots = seed_sources(root)
+    (root / "inst").mkdir(exist_ok=True)
+    config = P.parse_config({
+        "approved_install_roots": [str(roots["installs"])],
+        "approved_mod_roots": [str(roots["mods"])],
+        "template_roots": [str(roots["templates"])],
+        "target_parent": str(root / "inst"),
+        "port_pools": {"game": [[2502, 2599]], "query": [[27126, 27140]], "rcon": [[28026, 28040]]},
+        "disk_reserve_bytes": 0, "max_instances": 8, "authorization_mode": "local_token"})
+    state = root / "state"
+    engine = J.ProvisioningEngine(
+        config, P.CatalogScanner(config), J.JobStore(state / "jobs"), make_demo_approvals(state),
+        P.DEFAULT_TOKENS, J.DirUnitInstaller(root / "deployed-units", lambda: None),
+        Path(__file__).resolve().parent, manager.path, copier=make_fake_copier(delay),
+        observed=lambda: set(), manager=manager)
+    return config, engine
+
+
+def demo_rcon(command, config):
+    if config.id == "alpha":
+        return ('Player #0 "Demo Survivor" ping=42\n'
+                'Player #1 "Synthetic Guest" ping=58\n')
+    return "No players"
+
+
+def adapt_runtime(runtime) -> None:
+    """Replace real systemd/RCon adapters on any runtime (including freshly deployed ones)."""
+    if not isinstance(runtime.service, DemoService):
+        runtime.service = DemoService(False)
+    runtime.rcon_client = demo_rcon
+    write_demo_logs(Path(runtime.config.profiles_dir))
+
+
+def make_fake_a2s(manager):
+    def query(host, port, *, timeout=1.5, expected_name=None, sock_factory=None):
+        for runtime in manager.snapshot.runtimes.values():
+            if runtime.config.query_port == port and getattr(runtime.service, "online", False):
+                info = {"name": expected_name or runtime.config.label, "map": "synthetic",
+                        "players": 0, "max_players": 10, "version": "demo"}
+                return {"verified": True, "reason": "synthetic A2S reply (fake, loopback demo)", "info": info}
+        return {"verified": False, "reason": "timeout (nothing answering on this synthetic port)", "info": None}
+    return query
 
 
 def main() -> int:
@@ -166,14 +309,17 @@ def main() -> int:
 
         for runtime in app.RUNTIMES.values():
             runtime.service = DemoService(runtime.config.id == "alpha")
-
-            def demo_rcon(command, config):
-                if config.id == "alpha":
-                    return ('Player #0 "Demo Survivor" ping=42\n'
-                            'Player #1 "Synthetic Guest" ping=58\n')
-                return "No players"
-
             runtime.rcon_client = demo_rcon
+
+        # V3 M4: fake provisioning stack. Deployed instances also get fake adapters.
+        manager = app.MANAGER
+        manager._on_swap = lambda snap: (app._publish_snapshot(snap),
+                                         [adapt_runtime(r) for r in snap.runtimes.values()])
+        config, engine = build_provisioning(root, manager)
+        app.PROVISIONING = app.ProvisioningService(config, "", engine, engine.plan_tokens)
+        app.LISTENER_PROBE = lambda: []
+        app.A2S_QUERY = make_fake_a2s(manager)
+        engine.start()
 
         from http.server import ThreadingHTTPServer
         try:
@@ -182,6 +328,7 @@ def main() -> int:
             print(f"Could not bind local demo to 127.0.0.1:{args.port}: {exc}")
             return 1
         print("Synthetic V2 demo only; no DayZ/systemd/RCon actions are used.")
+        print(f"Demo approval token for the deploy wizard: {DEMO_APPROVAL_TOKEN}")
         print(f"Open http://127.0.0.1:{args.port}/  (Ctrl-C stops and removes demo data)",
               flush=True)
         try:
@@ -189,6 +336,7 @@ def main() -> int:
         except KeyboardInterrupt:
             print("\nStopping demo and removing temporary fixtures.")
         finally:
+            engine.stop() if hasattr(engine, "stop") else None
             server.server_close()
     return 0
 
